@@ -11,6 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
+<!-- BUILD:v368 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -2822,7 +2823,7 @@ var SEED = {
     {k:"饮料",   en:"DRINK"},
     {k:"其他",   en:"OTHER"}
   ],
-  OPENING: {bao:240, bo:180},
+  OPENING: {bao:520, bo:520},
   MENUS: {
     bao: [
       {cat:"家常菜", no:"01", id:"b1", name:"可乐鸡翅", sub:"收汁到发亮，微甜", price:18, left:2, tag:"限量", tagKind:"hot"},
@@ -2965,12 +2966,12 @@ var SEED = {
          {who:"bao", t:"记得多放番茄", d:"10-16"}]}}
   ],
   TASTE: {
-    bao:{love:["重口","甜口","吃辣"], hate:["香菜","肥肉"], avoid:["花生","海鲜"]},
-    bo: {love:["清淡","汤水","吃辣"], hate:["葱","香菜"], avoid:["牛奶"]}
+    bao:{love:[], hate:[], avoid:[]},
+    bo: {love:[], hate:[], avoid:[]}
   },
   SCALE: {
-    bao:{spicy:4, salty:4, portion:3},
-    bo: {spicy:2, salty:2, portion:2}
+    bao:{spicy:0, salty:0, portion:0},
+    bo: {spicy:0, salty:0, portion:0}
   },
   FAV: {bao:{cook:"bo", id:"c1"}, bo:{cook:"bao", id:"b1"}},
   SHOP: [
@@ -2996,7 +2997,7 @@ var SEED = {
     {id:"f8", name:"保鲜袋", qty:1,  kind:"工具"}
   ],
   PERKS: [
-    {t:"每 6 顿升 1 级",  d:"吃完自动记账，等级越高权益越多"},
+    {t:"每 10 顿升 1 级", d:"吃完自动记账，等级越高权益越多"},
     {t:"专属菜单价",      d:"VIP 菜品定价可以低 2 啵"},
     {t:"生日加菜",        d:"生日当天免费加一道"},
     {t:"心愿优先",        d:"许的愿排在他的菜单最前"}
@@ -6501,6 +6502,23 @@ function closeFav(){
   el("fsheet").classList.remove("on");
 }
 
+/* 头像点定位：用 9px..(100%-9px) 的轨道内缩，保证两端不越界；同刻度靠近就左右错开 */
+var TS_DOT = 18, TS_HALF = 9;
+function tsLeft(i, who, va, vb){
+  var pct = (i / LEVELS * 100) + '%';
+  var base = 'calc(' + TS_HALF + 'px + (100% - ' + TS_DOT + 'px) * ' + (i / LEVELS) + ')';
+  if(va !== vb) return base;
+  var shift = 0;
+  if(i === 0)                shift = (who === "a") ? 0 : TS_DOT + 2;
+  else if(i === LEVELS)      shift = (who === "a") ? -(TS_DOT + 2) : 0;
+  else                       shift = (who === "a") ? -10 : 10;
+  if(shift === 0) return base;
+  return 'calc(' + TS_HALF + 'px + (100% - ' + TS_DOT + 'px) * ' + (i / LEVELS) + ' + ' + shift + 'px)';
+}
+function tsStyle(va, vb, who){
+  var i = (who === "a") ? va : vb;
+  return 'left:' + tsLeft(i, who, va, vb) + ';transform:translate(-50%,-50%)';
+}
 function renderScale(){
   var rows = [
     {k:"spicy",   lab:"辣度", l:"不辣", r:"很辣"},
@@ -6510,10 +6528,6 @@ function renderScale(){
   var html = '<div class="ts-h">口味刻度</div>';
   rows.forEach(function(row){
     var va = SCALE.bao[row.k], vb = SCALE.bo[row.k];
-    var same = (va === vb);
-    var a = va / LEVELS * 100, b = vb / LEVELS * 100;
-    var offA = same ? "translate(-50%,-50%) translateX(-10px)" : "translate(-50%,-50%)";
-    var offB = same ? "translate(-50%,-50%) translateX(10px)"  : "translate(-50%,-50%)";
     var ticks = '';
     for(var i = 0; i <= LEVELS; i++){
       ticks += '<b class="ts-tick" style="left:' + (i / LEVELS * 100) + '%"></b>';
@@ -6522,22 +6536,23 @@ function renderScale(){
             '<span class="ts-lab">' + row.lab + '</span>' +
             '<span class="ts-ends">' + row.l + '</span>' +
             '<span class="ts-track" data-track="' + row.k + '">' + ticks +
-              '<i class="ts-dot a" data-drag="bao" data-scale="' + row.k + '" style="left:' + a + '%;transform:' + offA + '">' + avImg("bao","tsav") + '</i>' +
-              '<i class="ts-dot b" data-drag="bo"  data-scale="' + row.k + '" style="left:' + b + '%;transform:' + offB + '">' + avImg("bo","tsav") + '</i>' +
+              '<i class="ts-dot a" data-drag="bao" data-scale="' + row.k + '" style="' + tsStyle(va,vb,"a") + '">' + avImg("bao","tsav") + '</i>' +
+              '<i class="ts-dot b" data-drag="bo"  data-scale="' + row.k + '" style="' + tsStyle(va,vb,"b") + '">' + avImg("bo","tsav") + '</i>' +
             '</span>' +
             '<span class="ts-ends">' + row.r + '</span></div>';
   });
   el("taste-scale").innerHTML = html;
 }
 
-/* 拖动吸附：只在 0..4 五个固定点之间移动 */
+/* 拖动吸附：只在 0..4 五个固定点之间移动；点一下不拖则保持原值 */
 (function(){
   var drag = null;
   document.addEventListener("pointerdown", function(e){
     var d = e.target.closest && e.target.closest("[data-drag]");
     if(!d) return;
     e.preventDefault();
-    drag = {el:d, who:d.dataset.drag, k:d.dataset.scale,
+    var k = d.dataset.scale, who = d.dataset.drag;
+    drag = {el:d, who:who, k:k, val:SCALE[who][k], moved:false,
             track:d.parentElement.getBoundingClientRect()};
     document.addEventListener("pointermove", move, {passive:false});
     document.addEventListener("pointerup", up, true);
@@ -6553,13 +6568,15 @@ function renderScale(){
     var r = drag.track;
     var pct = Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100));
     var i = snap(pct);
-    drag.el.style.left = (i / LEVELS * 100) + "%";
+    if(i !== drag.val) drag.moved = true;
+    drag.val = i;
+    /* 拖拽中临时定位（用轨道内缩公式，避免越界） */
+    drag.el.style.left = 'calc(' + TS_HALF + 'px + (100% - ' + TS_DOT + 'px) * ' + (i / LEVELS) + ')';
   }
   function up(){
     if(!drag) return;
     var k = drag.k;
-    var i = snap(parseFloat(drag.el.style.left) || 0);
-    SCALE[drag.who][k] = i;
+    if(drag.moved) SCALE[drag.who][k] = drag.val;   /* 没动就不改 */
     drag = null;
     document.removeEventListener("pointermove", move);
     document.removeEventListener("pointerup", up, true);
@@ -6567,13 +6584,9 @@ function renderScale(){
     var tr = document.querySelector('[data-track="' + k + '"]');
     if(!tr) return;
     var da = tr.querySelector(".ts-dot.a"), db = tr.querySelector(".ts-dot.b");
-    var va = SCALE.bao[k], vb = SCALE.bo[k], same = va === vb;
-    da.style.left = (va / LEVELS * 100) + "%";
-    db.style.left = (vb / LEVELS * 100) + "%";
-    da.style.transform = same ? "translate(-50%,-50%) translateX(-10px)" : "translate(-50%,-50%)";
-    db.style.transform = same ? "translate(-50%,-50%) translateX(10px)"  : "translate(-50%,-50%)";
-    da.style.zIndex = same ? "3" : "2";
-    db.style.zIndex = "2";
+    var va = SCALE.bao[k], vb = SCALE.bo[k];
+    da.setAttribute("style", tsStyle(va,vb,"a") + ";z-index:" + (va===vb ? 3 : 2));
+    db.setAttribute("style", tsStyle(va,vb,"b") + ";z-index:2");
   }
 })();
 function renderTaste(){
