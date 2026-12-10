@@ -1,6 +1,7 @@
 {
   "name": "啵啵私厨",
   "short_name": "啵啵私厨",
+  "id": "./",
   "description": "两个人一起吃的小厨房",
   "start_url": "./",
   "scope": "./",
