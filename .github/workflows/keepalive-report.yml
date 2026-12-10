@@ -1,0 +1,30 @@
+name: 保活半月报
+
+# 每半个月给用户发一条飞书，告诉他保活有没有正常跑。
+# 正常也报（用户明确要求），异常则写清原因 + 该做什么。
+
+on:
+  schedule:
+    # 每月 1 日和 16 日 UTC 03:07（北京 11:07）
+    # 奇数分钟避开整点排队
+    - cron: '7 3 1,16 * *'
+  workflow_dispatch:
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 汇总并发送飞书
+        env:
+          GH_TOKEN:          ${{ secrets.SB_GH_TOKEN }}
+          SB_URL:            ${{ secrets.SB_URL }}
+          SB_KEY:            ${{ secrets.SB_KEY }}
+          FEISHU_APP_ID:     ${{ secrets.FEISHU_APP_ID }}
+          FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+          FEISHU_OPEN_ID:    ${{ secrets.FEISHU_OPEN_ID }}
+        run: bash scripts/keepalive-report.sh

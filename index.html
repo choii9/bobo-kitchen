@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v382 -->
+<!-- BUILD:v384 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -3678,7 +3678,8 @@ var SB = {
   pushTimer: null,
   pending: false,
   polling: false,
-  applying: false      /* 应用云端数据时不要触发推送 */
+  applying: false,     /* 应用云端数据时不要触发推送 */
+  ready: false         /* 首次成功读到云端后才允许推送，防止空数据覆盖云端 */
 };
 
 function sbAuthHeader(){
@@ -3806,15 +3807,23 @@ function cloudPull(){
     if(r.status === 401) throw new Error("auth");
     return r.json();
   }).then(function(rows){
-    if(!Array.isArray(rows) || !rows.length) return false;
+    SB.pullFails = 0;                        /* 拉成功，失败计数归零 */
+    if(!Array.isArray(rows) || !rows.length){
+      /* 房间行不存在（极少见）：允许推送，把数据建起来 */
+      SB.ready = true;
+      return false;
+    }
     var row = rows[0];
     var ver = Date.parse(row.updated_at) || 0;
+    SB.ready = true;                         /* 读到云端了，之后才允许推送 */
     if(ver <= SB.seq) return false;          /* 没有更新 */
     SB.seq = ver;
     applyState(row.state);
     return true;
   }).catch(function(e){
     console.warn("cloudPull", e.message || e);
+    SB.lastPullError = (e.message || String(e));
+    SB.pullFails = (SB.pullFails || 0) + 1;
     return false;
   });
 }
@@ -3823,6 +3832,10 @@ function cloudPull(){
 function cloudPush(delay){
   if(LOCAL_ONLY || !SB.token) return;
   if(SB.applying) return;
+  /* 还没读到云端就推，会把云端数据盖掉。
+     但如果连续拉取失败（比如云端一直连不上），本地改动也不能永远推不上去，
+     所以失败超过 3 次就放行 —— 这时云端本来也读不到，覆盖风险小于丢改动。 */
+  if(!SB.ready && (SB.pullFails || 0) < 3) return;
   if(SB.pushTimer) clearTimeout(SB.pushTimer);
   SB.pushTimer = setTimeout(function(){ doPush(); }, delay === undefined ? 1500 : delay);
 }
@@ -10173,7 +10186,8 @@ function doLogin(){
   }
 
   sbLogin(mail, pass).then(function(){
-    localStorage.setItem("bobo:TOKEN", "sb");
+    /* 存真实 token，刷新后才能自动登录（存占位字符串会导致刷新即掉登录） */
+    localStorage.setItem("bobo:TOKEN", SB.token);
     /* 先拉云端数据，拉到了再进 */
     return cloudPull().then(function(){
       enterApp();
@@ -10517,7 +10531,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v11" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v13" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
