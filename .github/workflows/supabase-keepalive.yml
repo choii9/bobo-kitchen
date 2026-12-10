@@ -1,0 +1,28 @@
+name: Supabase 保活
+
+# 干什么：定期戳一下 Supabase，让免费项目不因为「7 天没活动」被休眠。
+# 万一已经睡了，自动调 Management API 唤醒。
+
+on:
+  schedule:
+    # 每 6 天一次（UTC 02:17 = 北京时间 10:17）
+    # 用奇数分钟避开整点，GitHub 定时任务在整点最容易排队延迟
+    - cron: '17 2 */6 * *'
+  workflow_dispatch:
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 探活 / 必要时唤醒
+        env:
+          SB_URL:   ${{ secrets.SB_URL }}
+          SB_KEY:   ${{ secrets.SB_KEY }}
+          SB_REF:   ${{ secrets.SB_REF }}
+          SB_TOKEN: ${{ secrets.SB_TOKEN }}
+        run: bash scripts/supabase-keepalive.sh
