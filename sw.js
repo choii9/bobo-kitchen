@@ -6,7 +6,7 @@
 
    发版时改 VERSION 即可，旧缓存会被清掉。 */
 
-const VERSION = "bobo-v13";
+const VERSION = "bobo-v14";
 
 /* 首装就预缓存整包：页面 + manifest + 图标 + 所有界面插图
    这样第二次打开即使完全断网，界面也不会缺图。 */
@@ -17,8 +17,9 @@ const APP_SHELL = [
   "./icons/icon-512.png",
   "./icons/icon-mask-512.png",
   "./icons/apple-touch-icon.png",
+  "./favicon.ico",
+  "./icons/startup.jpg",
   /* 启动页 / 首页 */
-  "./assets/splash-cover.jpg",
   "./assets/hero.jpg",
   /* 首页功能入口图标 */
   "./assets/dine.png",
