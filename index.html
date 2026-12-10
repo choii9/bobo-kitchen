@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v375 -->
+<!-- BUILD:v380 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -3479,27 +3479,107 @@ function saveAll(){
   try{ localStorage.setItem(LS_PREFIX + "ME", JSON.stringify(me)); }catch(e){}
 }
 
-/* ---------- 图片（IndexedDB） ---------- */
+/* ============ 图片上云（Supabase Storage） ============
+   本地仍存一份到 IndexedDB（离线也能看），同时丢一份到云端。
+   数据里的指针格式不变（#img:key），云端文件按 key 命名，
+   取图时若本机没有就拼公开 URL 直接拿 —— 这样两台设备都能看到。
+*/
+var IMG_BUCKET = "bobo-img";
+var IMG_URL_BASE = SB_URL + "/storage/v1/object/public/" + IMG_BUCKET + "/";
+var _imgBusy = {};                /* key → true，防重复上传 */
+
+function imgCdnUrl(key){ return IMG_URL_BASE + key + ".jpg"; }
+
+/* 数据 URL → Blob */
+function dataUrlToBlob(dataUrl){
+  var parts = String(dataUrl).split(",");
+  var mime = (parts[0].match(/:(.*?);/) || [null, "image/jpeg"])[1];
+  var bin = atob(parts[1]);
+  var len = bin.length;
+  var buf = new Uint8Array(len);
+  for(var i = 0; i < len; i++) buf[i] = bin.charCodeAt(i);
+  return new Blob([buf], {type: mime});
+}
+
+/* 上传一张图；成功返回云端 URL，失败返回 null（本地那份还在，不影响使用） */
+function imgUpload(key, dataUrl){
+  if(!SB.token || _imgBusy[key]) return Promise.resolve(null);
+  _imgBusy[key] = true;
+  var blob;
+  try{ blob = dataUrlToBlob(dataUrl); }
+  catch(e){ _imgBusy[key] = false; return Promise.resolve(null); }
+
+  return fetch(SB_URL + "/storage/v1/object/" + IMG_BUCKET + "/" + key + ".jpg", {
+    method: "POST",
+    headers: {
+      "apikey": SB_KEY,
+      "Authorization": "Bearer " + SB.token,
+      "Content-Type": "image/jpeg",
+      "x-upsert": "true"
+    },
+    body: blob
+  }).then(function(r){
+    _imgBusy[key] = false;
+    if(r.ok){ markUploaded(key); return imgCdnUrl(key); }
+    console.warn("img upload fail", key, r.status);
+    return null;
+  }).catch(function(e){
+    _imgBusy[key] = false;
+    console.warn("img upload err", key, e && e.message);
+    return null;
+  });
+}
+/* 补传：把本机已有、云端还没有的图传上去（登录后跑一次） */
+function imgBackfill(){
+  if(!SB.token) return Promise.resolve(0);
+  return idbOpen().then(function(db){
+    if(!db) return 0;
+    return new Promise(function(res){
+      var n = 0, done = false;
+      var rq = db.transaction("img","readonly").objectStore("img").openCursor();
+      rq.onsuccess = function(){
+        var cur = rq.result;
+        if(!cur){ if(!done){ done = true; res(n); } return; }
+        var key = cur.key, val = cur.value;
+        if(key && val && !SB_IMG[key]){
+          markUploaded(key);       /* 先标记，避免重复进出时重复传 */
+          n++;
+          imgUpload(key, val);
+        }
+        cur.continue();
+      };
+      rq.onerror = function(){ res(n); };
+    });
+  }).catch(function(){ return 0; });
+}
+
 function imgPut(key, dataUrl){
   _imgCache[key] = dataUrl;
   idbOpen().then(function(db){
     if(!db) return;
     try{ db.transaction("img","readwrite").objectStore("img").put(dataUrl, key); }catch(e){}
   });
+  /* 同时丢一份到云端，对方设备才看得到 */
+  imgUpload(key, dataUrl);
 }
 function imgGet(key, cb){
   if(_imgCache[key] !== undefined){ cb(_imgCache[key]); return; }
   idbOpen().then(function(db){
-    if(!db){ cb(null); return; }
+    if(!db){ var u0 = imgCdnUrl(key); _imgCache[key] = u0; cb(u0); return; }
     try{
       var rq = db.transaction("img","readonly").objectStore("img").get(key);
       rq.onsuccess = function(){
         var v = rq.result || null;
-        if(v) _imgCache[key] = v;
-        cb(v);
+        if(v){ _imgCache[key] = v; cb(v); }
+        else {
+          /* 本机没有 → 去云端拿，并把地址记进内存，避免每次渲染都查一遍库 */
+          var u = imgCdnUrl(key);
+          _imgCache[key] = u;
+          cb(u);
+        }
       };
-      rq.onerror = function(){ cb(null); };
-    }catch(e){ cb(null); }
+      rq.onerror = function(){ var u = imgCdnUrl(key); _imgCache[key] = u; cb(u); };
+    }catch(e){ var u2 = imgCdnUrl(key); _imgCache[key] = u2; cb(u2); }
   });
 }
 
@@ -3569,6 +3649,26 @@ setInterval(persistOnce, 1000);
    · 断网：推送失败进 pending 队列，联网后重试
    · ?local=1 → 完全不碰云端
    =================================================================== */
+var SB_IMG = {};                   /* 已确认在云端的 key */
+/* 已上传清单落盘，避免每次登录把几百张图重传一遍 */
+try{
+  var _si = localStorage.getItem("bobo:UPLOADED");
+  if(_si) SB_IMG = JSON.parse(_si) || {};
+}catch(e){ SB_IMG = {}; }
+
+function markUploaded(key){
+  SB_IMG[key] = 1;
+  try{
+    /* 只留最近 800 个，免得 localStorage 无限涨 */
+    var ks = Object.keys(SB_IMG);
+    if(ks.length > 800){
+      var trimmed = {};
+      ks.slice(-800).forEach(function(k){ trimmed[k] = 1; });
+      SB_IMG = trimmed;
+    }
+    localStorage.setItem("bobo:UPLOADED", JSON.stringify(SB_IMG));
+  }catch(e){}
+}
 var SB = {
   token: null,
   refresh: null,
@@ -3771,9 +3871,10 @@ function startPolling(){
   document.addEventListener("visibilitychange", function(){
     if(!document.hidden) cloudPull();
   });
-  /* 断网时记着，恢复后补推 */
+  /* 联网恢复后：补推数据 + 补传图 */
   window.addEventListener("online", function(){
     if(SB.pending) doPush();
+    setTimeout(function(){ imgBackfill(); }, 800);
     cloudPull();
   });
   /* 断网期间显示待同步 */
@@ -3849,7 +3950,9 @@ var PLACEHOLDER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAA
 function imgKeyOf(v){
   if(typeof v !== "string") return null;
   var i = v.indexOf("#img:");
-  return i >= 0 ? v.slice(i + 5) : null;
+  if(i < 0) return null;
+  /* key 到结尾为止，但要切掉 CSS url() 的右括号和引号，否则拼出的地址会变 ...key).jpg */
+  return v.slice(i + 5).replace(/[)'"\s].*$/, "");
 }
 
 /* 存图：dataURL → 指针 */
@@ -3858,7 +3961,7 @@ function imgRef(dataUrl){
   var key = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   _imgPending[key] = dataUrl;
   _imgCache[key] = dataUrl;
-  imgPut(key, dataUrl);
+  imgPut(key, dataUrl);          /* 本地 + 云端一起存 */
   return PLACEHOLDER + "#img:" + key;
 }
 
@@ -3868,7 +3971,7 @@ function imgRef(dataUrl){
 /* 扫描所有占位 img，补上真图 */
 function resolveImgs(){
   var list = document.querySelectorAll('img[src*="#img:"]');
-  for(var i = 0; i < list.length; i++){
+  for(var i = 0; i < list.length; i++) {
     (function(im){
       var key = imgKeyOf(im.getAttribute("src"));
       if(!key) return;
@@ -3877,6 +3980,28 @@ function resolveImgs(){
       imgGet(key, function(dataUrl){
         if(dataUrl) im.src = dataUrl;
       });
+    })(list[i]);
+  }
+  resolveBgs();
+}
+
+/* 宫格用的是 background-image，也要解析占位指针（否则对方手机看到空白格） */
+function resolveBgs(){
+  var list = document.querySelectorAll('[style*="#img:"]');
+  for(var i = 0; i < list.length; i++) {
+    (function(nd){
+      var st = nd.getAttribute("style") || "";
+      var key = imgKeyOf(st);
+      if(!key) return;
+      /* 已经换成真地址就跳过 */
+      if(st.indexOf("data:") === 0 || st.indexOf("http") >= 0) return;
+      var apply = function(url){
+        if(!url) return;
+        nd.setAttribute("style", st.replace(/url\([^)]*#img:[^)]*\)/, "url(" + url + ")"));
+      };
+      var hit = _imgCache[key];
+      if(hit){ apply(hit); return; }
+      imgGet(key, apply);
     })(list[i]);
   }
 }
@@ -9975,6 +10100,8 @@ show("home");
       .then(function(){ return cloudPull(); })
       .then(function(){
         startPolling();
+        setSyncState("ok");
+        setTimeout(function(){ imgBackfill(); }, 1200);
         sp.classList.add("gone");
         setTimeout(function(){ sp.remove(); }, 450);
       })
@@ -10032,6 +10159,8 @@ function doLogin(){
       enterApp();
       startPolling();
       setSyncState("ok");
+      /* 登录后把本机旧图补传一次 */
+      setTimeout(function(){ imgBackfill(); }, 1200);
     });
   }).catch(function(e){
     fail(e && e.message);
@@ -10371,7 +10500,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v6" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v9" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
