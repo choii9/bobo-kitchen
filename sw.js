@@ -6,7 +6,7 @@
 
    发版时改 VERSION 即可，旧缓存会被清掉。 */
 
-const VERSION = "bobo-v5";
+const VERSION = "bobo-v6";
 
 /* 首装就预缓存整包：页面 + manifest + 图标 + 所有界面插图
    这样第二次打开即使完全断网，界面也不会缺图。 */

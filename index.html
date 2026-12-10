@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v374 -->
+<!-- BUILD:v375 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -83,6 +83,12 @@ body{background:var(--stage);font-family:var(--sans);color:var(--ink);
   background:#B9767B;display:none;}
 .tic .tdot.on, .vip > i.tdot.on{display:block;}
 .m-row .v.upd{color:#B9767B;font-weight:600;}
+
+/* 云同步状态点 */
+.sync-dot{display:inline-block;width:6px;height:6px;border-radius:50%;
+  background:#7DC98F;margin-right:6px;vertical-align:middle;transition:background .3s;}
+.sync-dot.pending{background:#E0B44C;}
+.sync-dot.off{background:#D9C7CD;}
 .tab.on .tic .tdot{background:#B9767B;}
 .tab.on{color:var(--rose);font-weight:600;}
 .tab.on svg{stroke-width:1.8;}
@@ -2657,6 +2663,12 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
           <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
           <div class="t">版本</div><div class="v" id="mine-ver">v0</div><div class="chev">›</div>
         </div>
+        <div class="m-row" id="sync-row" style="display:none;">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 01-9 9M3 12a9 9 0 019-9"/><path d="M21 3v6h-6"/><path d="M3 21v-6h6"/></svg>
+          <div class="t">云同步</div>
+          <div class="v"><i class="sync-dot" id="sync-dot"></i><span id="sync-txt">已同步</span></div>
+          <div class="chev" style="visibility:hidden;">›</div>
+        </div>
       </div>
     </div>
   </section>
@@ -3402,6 +3414,15 @@ var DB_NAME = "bobo";
 var LS_PREFIX = "bobo:";
 var STORE_VER = 1;                /* 数据结构版本，改结构时 +1 并写迁移 */
 
+/* ============ 云端同步配置 ============ */
+var SB_URL = "https://ymkwysgdcjyaocvpisql.supabase.co";
+var SB_KEY = "sb_publishable_mVVPqStHfyK7PzEAS7QwHQ_VGB2YvrW";
+var SB_ROOM = "main";
+/* ?local=1 → 只写本地，不碰云端（调试/无网用） */
+var LOCAL_ONLY = /[?&]local=1/.test(location.search);
+var CLOUD_KEYS = ["ORDERS","ADJ","MENUS","WISHES","MOMENTS","COUPONS","OPENING",
+                  "PROMOS","TASKS","GIFTS","TASTE","SCALE","FAV","SHOP","FRIDGE"];
+
 var _imgCache = {};               /* 图片内存缓存，避免每次取都读库 */
 var _idb = null;
 
@@ -3524,15 +3545,257 @@ function persistOnce(){
   });
   cur.ME = JSON.stringify(me);
 
+  var changed = false;
   Object.keys(cur).forEach(function(k){
     if(_snap[k] === cur[k]) return;
     _snap[k] = cur[k];
+    changed = true;
     try{ localStorage.setItem(LS_PREFIX + k, cur[k]); }
     catch(e){ console.warn("persist fail", k, e); }
   });
+
+  /* 本地有变化 → 推云端（1.5s debounce，避免连续操作刷请求） */
+  if(changed && !SB.applying) cloudPush();
 }
 
 setInterval(persistOnce, 1000);
+
+/* ===================================================================
+   云端同步（Supabase）
+   设计：
+   · 整包状态存 bobo_room.state（一行 JSONB），最后写入赢
+   · 推送：本地变化 1.5 秒后 debounce 一次 PATCH
+   · 拉取：每 5 秒只查 updated_at（~100 字节），变了才拉全量
+   · 断网：推送失败进 pending 队列，联网后重试
+   · ?local=1 → 完全不碰云端
+   =================================================================== */
+var SB = {
+  token: null,
+  refresh: null,
+  expires: 0,
+  seq: 0,              /* 本地收到的云端版本（updated_at 的毫秒值） */
+  lastPush: 0,
+  pushTimer: null,
+  pending: false,
+  polling: false,
+  applying: false      /* 应用云端数据时不要触发推送 */
+};
+
+function sbAuthHeader(){
+  return { "apikey": SB_KEY, "Authorization": "Bearer " + (SB.token || SB_KEY) };
+}
+
+/* ---- 会话存取 ---- */
+function sbSaveSession(d){
+  SB.token = d.access_token;
+  SB.refresh = d.refresh_token;
+  SB.expires = Date.now() + (d.expires_in || 3600) * 1000;
+  try{
+    localStorage.setItem(LS_PREFIX + "SB_SESSION",
+      JSON.stringify({t:SB.token, r:SB.refresh, e:SB.expires}));
+  }catch(e){}
+}
+function sbLoadSession(){
+  try{
+    var s = JSON.parse(localStorage.getItem(LS_PREFIX + "SB_SESSION") || "null");
+    if(!s) return false;
+    SB.token = s.t; SB.refresh = s.r; SB.expires = s.e;
+    return !!SB.token;
+  }catch(e){ return false; }
+}
+function sbClearSession(){
+  SB.token = null; SB.refresh = null; SB.expires = 0;
+  try{ localStorage.removeItem(LS_PREFIX + "SB_SESSION"); }catch(e){}
+  try{ localStorage.removeItem("bobo:TOKEN"); }catch(e){}
+}
+
+/* ---- 登录 / 刷新 ---- */
+function sbLogin(mail, pass){
+  return fetch(SB_URL + "/auth/v1/token?grant_type=password", {
+    method: "POST",
+    headers: { "apikey": SB_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ email: mail, password: pass })
+  }).then(function(r){
+    return r.json().then(function(j){ return { ok: r.ok, j: j }; });
+  }).then(function(res){
+    if(!res.ok){
+      var m = res.j.msg || res.j.error_description || res.j.error || "登录失败";
+      if(/invalid.*credentials/i.test(m)) m = "邮箱或密码不对";
+      throw new Error(m);
+    }
+    sbSaveSession(res.j);
+    return res.j;
+  });
+}
+
+function sbRefresh(){
+  if(!SB.refresh) return Promise.reject(new Error("no refresh token"));
+  return fetch(SB_URL + "/auth/v1/token?grant_type=refresh_token", {
+    method: "POST",
+    headers: { "apikey": SB_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: SB.refresh })
+  }).then(function(r){ return r.json(); }).then(function(j){
+    if(!j.access_token) throw new Error(j.msg || "刷新失败");
+    sbSaveSession(j);
+    return j;
+  });
+}
+
+/* 需要时自动刷新 token */
+function sbEnsureToken(){
+  if(LOCAL_ONLY) return Promise.resolve();
+  if(!SB.token) return Promise.reject(new Error("未登录"));
+  if(Date.now() < SB.expires - 60000) return Promise.resolve();
+  return sbRefresh().catch(function(){
+    /* 刷新失败 → 当作掉线，让用户重新登录 */
+    sbClearSession();
+    throw new Error("登录已过期，请重新登录");
+  });
+}
+
+/* ---- 状态打包 / 应用 ---- */
+function snapshotState(){
+  var o = {};
+  CLOUD_KEYS.forEach(function(k){
+    try{ o[k] = JSON.parse(JSON.stringify(dataRef(k))); }catch(e){}
+  });
+  return o;
+}
+
+function applyState(st){
+  if(!st || typeof st !== "object") return;
+  SB.applying = true;
+  CLOUD_KEYS.forEach(function(k){
+    if(st[k] === undefined) return;
+    var v = st[k];
+    try{
+      switch(k){
+        case "ORDERS":   ORDERS = v; break;
+        case "ADJ":      ADJ = v; break;
+        case "MENUS":    MENUS = v; break;
+        case "WISHES":   WISHES = v; break;
+        case "MOMENTS":  MOMENTS = v; break;
+        case "COUPONS":  COUPONS = v; break;
+        case "OPENING":  OPENING = v; break;
+        case "PROMOS":   PROMOS = v; break;
+        case "TASKS":    TASKS = v; break;
+        case "GIFTS":    GIFTS = v; break;
+        case "TASTE":    TASTE = v; break;
+        case "SCALE":    SCALE = v; break;
+        case "FAV":      FAV = v; break;
+        case "SHOP":     SHOP = v; break;
+        case "FRIDGE":   FRIDGE = v; break;
+      }
+    }catch(e){ console.warn("applyState", k, e); }
+  });
+  /* 重新算余额并整体重渲染 */
+  try{ recalcWallet(); }catch(e){}
+  try{ renderAll(); }catch(e){ console.warn("renderAll after pull", e); }
+  try{ persistOnce(); }catch(e){}
+  SB.applying = false;
+}
+
+/* ---- 拉取 ---- */
+function cloudPull(){
+  if(LOCAL_ONLY || !SB.token) return Promise.resolve(false);
+  return sbEnsureToken().then(function(){
+    return fetch(SB_URL + "/rest/v1/bobo_room?id=eq." + SB_ROOM + "&select=state,updated_at,updated_by", {
+      headers: sbAuthHeader()
+    });
+  }).then(function(r){
+    if(r.status === 401) throw new Error("auth");
+    return r.json();
+  }).then(function(rows){
+    if(!Array.isArray(rows) || !rows.length) return false;
+    var row = rows[0];
+    var ver = Date.parse(row.updated_at) || 0;
+    if(ver <= SB.seq) return false;          /* 没有更新 */
+    SB.seq = ver;
+    applyState(row.state);
+    return true;
+  }).catch(function(e){
+    console.warn("cloudPull", e.message || e);
+    return false;
+  });
+}
+
+/* ---- 推送（debounce 1.5 秒）---- */
+function cloudPush(delay){
+  if(LOCAL_ONLY || !SB.token) return;
+  if(SB.applying) return;
+  if(SB.pushTimer) clearTimeout(SB.pushTimer);
+  SB.pushTimer = setTimeout(function(){ doPush(); }, delay === undefined ? 1500 : delay);
+}
+
+function doPush(){
+  if(LOCAL_ONLY || !SB.token) return Promise.resolve();
+  var body = JSON.stringify({ state: snapshotState(), updated_by: (typeof ME === "undefined" ? null : ME) });
+  return sbEnsureToken().then(function(){
+    return fetch(SB_URL + "/rest/v1/bobo_room?id=eq." + SB_ROOM, {
+      method: "PATCH",
+      headers: Object.assign({ "Content-Type": "application/json", "Prefer": "return=representation" }, sbAuthHeader()),
+      body: body
+    });
+  }).then(function(r){
+    if(r.status === 401) throw new Error("auth");
+    if(!r.ok) throw new Error("push " + r.status);
+    SB.pending = false;
+    SB.lastPush = Date.now();
+    if(typeof setSyncState === "function") setSyncState("ok");
+    return true;
+  }).then(function(v){
+    /* 拿到服务器返回的 updated_at，更新本地版本号，避免下一次 pull 把自己推的当成新数据 */
+    return fetch(SB_URL + "/rest/v1/bobo_room?id=eq." + SB_ROOM + "&select=updated_at", {
+      headers: sbAuthHeader()
+    }).then(function(r){ return r.json(); }).then(function(rows){
+      if(rows && rows[0]) SB.seq = Date.parse(rows[0].updated_at) || SB.seq;
+      return v;
+    }).catch(function(){ return v; });
+  }).catch(function(e){
+    console.warn("cloudPush", e.message || e);
+    SB.pending = true;
+    if(typeof setSyncState === "function") setSyncState("pending");
+    return false;
+  });
+}
+
+/* ---- 轮询：5 秒查一次版本，变了才拉全量 ---- */
+function startPolling(){
+  if(LOCAL_ONLY || SB.polling) return;
+  SB.polling = true;
+  setInterval(function(){
+    if(document.hidden) return;          /* 后台不轮询，省流量 */
+    cloudPull();
+  }, 5000);
+  /* 回到前台立刻拉一次 */
+  document.addEventListener("visibilitychange", function(){
+    if(!document.hidden) cloudPull();
+  });
+  /* 断网时记着，恢复后补推 */
+  window.addEventListener("online", function(){
+    if(SB.pending) doPush();
+    cloudPull();
+  });
+  /* 断网期间显示待同步 */
+  window.addEventListener("offline", function(){ setSyncState("pending"); });
+  setSyncState("ok");
+}
+
+/* ---- 状态指示（我的页「云同步」行）---- */
+function setSyncState(s){
+  var dot = document.getElementById("sync-dot");
+  var txt = document.getElementById("sync-txt");
+  var row = document.getElementById("sync-row");
+  if(row && LOCAL_ONLY) row.style.display = "none";
+  else if(row && SB.token) row.style.display = "";
+  if(dot) dot.className = "sync-dot " + (s === "ok" ? "" : (s || ""));
+  if(txt){
+    txt.textContent = s === "pending" ? "待同步"
+                    : s === "off"     ? "未登录"
+                    : "已同步";
+    txt.style.color = s === "pending" ? "#B08A2E" : (s === "off" ? "#9A8A90" : "");
+  }
+}
 
 /* ---- 接单后 24 小时未点「制作完毕」→ 自动完成 ----
    自动完成也发一条完成提示（与手动完成同款格式），之后才计入 VIP 顿数/活动进度 */
@@ -9705,27 +9968,78 @@ show("home");
   var sp = document.getElementById("splash");
   if(!sp) return;
   var LOGGED = localStorage.getItem("bobo:TOKEN");
+
+  /* 已登录：先恢复会话，拉一次云端数据，再淡出 */
+  if(LOGGED && !LOCAL_ONLY && sbLoadSession()){
+    sbEnsureToken()
+      .then(function(){ return cloudPull(); })
+      .then(function(){
+        startPolling();
+        sp.classList.add("gone");
+        setTimeout(function(){ sp.remove(); }, 450);
+      })
+      .catch(function(){
+        /* 会话失效 → 留在登录页 */
+        sbClearSession();
+        setTimeout(function(){
+          document.getElementById("login-box").classList.add("on");
+        }, 300);
+      });
+    return;
+  }
+
+  /* 调试模式 / 已登录但没会话 → 直接进 */
   if(LOGGED){
     setTimeout(function(){
       sp.classList.add("gone");
       setTimeout(function(){ sp.remove(); }, 450);
     }, 2000);
-  } else {
-    setTimeout(function(){
-      document.getElementById("login-box").classList.add("on");
-      window.__loginBoxShownAt = performance.now();
-    }, 4000);
+    return;
   }
+
+  /* 未登录 → 2 秒后浮出登录框 */
+  setTimeout(function(){
+    document.getElementById("login-box").classList.add("on");
+    window.__loginBoxShownAt = performance.now();
+  }, 4000);
 })();
-/* 登录：目前本地占位（Supabase 接入后替换这一段） */
+/* 登录：Supabase 真账号 */
 function doLogin(){
   var mail = (el("lg-mail").value || "").trim();
   var pass = (el("lg-pass").value || "").trim();
   var err = el("lg-err");
+  var btn = el("lg-go");
   if(!mail || !pass){ err.textContent = "邮箱和密码都要填"; return; }
   err.textContent = "";
-  /* TODO: 换成 Supabase signInWithPassword */
-  localStorage.setItem("bobo:TOKEN", "local-dev");
+  if(btn){ btn.disabled = true; btn.textContent = "登录中…"; }
+
+  var fail = function(msg){
+    err.textContent = msg || "登录失败";
+    if(btn){ btn.disabled = false; btn.textContent = "登 录"; }
+  };
+
+  if(LOCAL_ONLY){
+    /* 调试模式：不联网 */
+    localStorage.setItem("bobo:TOKEN", "local-dev");
+    enterApp();
+    return;
+  }
+
+  sbLogin(mail, pass).then(function(){
+    localStorage.setItem("bobo:TOKEN", "sb");
+    /* 先拉云端数据，拉到了再进 */
+    return cloudPull().then(function(){
+      enterApp();
+      startPolling();
+      setSyncState("ok");
+    });
+  }).catch(function(e){
+    fail(e && e.message);
+  });
+}
+
+/* 进主界面：淡出启动页 */
+function enterApp(){
   var sp = document.getElementById("splash");
   if(sp){ sp.classList.add("gone"); setTimeout(function(){ sp.remove(); }, 450); }
 }
@@ -10057,7 +10371,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v5" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v6" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
