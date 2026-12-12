@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v386 -->
+<!-- BUILD:v387 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -3448,6 +3448,17 @@ function idbOpen(){
       try{ indexedDB.deleteDatabase(DB_NAME + "-img"); }catch(e){}
       history.replaceState(null, "", location.pathname);
     }
+    /* ?clear=1 → 连同登录态一起清，并把空态推上云端（定稿后用这个清掉所有演示残留） */
+    if(/[?&]clear=1/.test(location.search)){
+      Object.keys(localStorage).forEach(function(k){
+        if(k.indexOf(LS_PREFIX) === 0) localStorage.removeItem(k);
+      });
+      try{ localStorage.removeItem("bobo:TOKEN"); }catch(e){}
+      try{ localStorage.removeItem("bobo:SB_SESSION"); }catch(e){}
+      try{ localStorage.removeItem("bobo:UPLOADED"); }catch(e){}
+      try{ indexedDB.deleteDatabase("bobo-img"); }catch(e){}
+      try{ indexedDB.deleteDatabase(DB_NAME + "-img"); }catch(e){}
+    }
   }catch(e){}
 })();
 
@@ -3763,12 +3774,34 @@ function snapshotState(){
   return o;
 }
 
+/* 云端缺键时用：给出该键的"空值"形状（避免把 SEED 里的默认值又写回去） */
+function emptyOf(k){
+  var t = SEED[k];
+  if(t === undefined) return null;
+  if(Array.isArray(t)) return [];
+  if(t && typeof t === "object"){
+    var o = {};
+    Object.keys(t).forEach(function(kk){
+      var v = t[kk];
+      o[kk] = Array.isArray(v) ? [] : (v && typeof v === "object" ? emptyOf(k) : 0);
+    });
+    return o;
+  }
+  return t;
+}
+
 function applyState(st){
   if(!st || typeof st !== "object") return;
   SB.applying = true;
   CLOUD_KEYS.forEach(function(k){
-    if(st[k] === undefined) return;
-    var v = st[k];
+    var v;
+    if(st[k] === undefined){
+      /* 云端没有这个键 = 云端认为它是空的，本地旧值必须跟着清掉，
+         否则空云端永远清不干净，还会把旧数据又推回去 */
+      v = JSON.parse(JSON.stringify(SEED[k] === undefined ? emptyOf(k) : SEED[k]));
+    }else{
+      v = st[k];
+    }
     try{
       switch(k){
         case "ORDERS":   ORDERS = v; break;
@@ -10531,7 +10564,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v15" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v16" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
