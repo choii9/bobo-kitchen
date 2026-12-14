@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v387 -->
+<!-- BUILD:v388 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -47,6 +47,10 @@ body{background:var(--stage);font-family:var(--sans);color:var(--ink);
 /* 登录框：2秒后原地淡入，不加位移 */
 #login-box{width:228px;display:flex;flex-direction:column;gap:9px;
   opacity:0;pointer-events:none;transition:opacity .85s ease;}
+/* 被搬出 splash 后（body 直接子元素）需要一个能自己居中的定位，否则会贴左上角 */
+body > #login-box{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10000;
+  background:#FEF1E8;padding:26px 22px;border-radius:18px;
+  box-shadow:0 8px 30px rgba(74,52,60,.14);}
 #login-box.on{opacity:1;pointer-events:auto;}
 #login-box input{width:100%;height:38px;border-radius:11px;border:1px solid rgba(74,52,60,.16);
   background:#fff;padding:0 13px;font-size:12.5px;
@@ -10162,20 +10166,41 @@ show("home");
 
   /* 已登录：先恢复会话，拉一次云端数据，再淡出 */
   if(LOGGED && !LOCAL_ONLY && sbLoadSession()){
+    /* 兜底：网络卡住时不能让用户干等，最多 6 秒就放行 */
+    var settled = false;
+    function leaveSplash(){
+      if(settled) return; settled = true;
+      /* 登录框是 splash 的子元素，直接删 splash 会把登录框一起带走，
+         必须先搬出来挂到 body 上 */
+      var lb = document.getElementById("login-box");
+      if(lb && sp.contains(lb)) document.body.appendChild(lb);
+      sp.classList.add("gone");
+      setTimeout(function(){ if(sp.parentNode) sp.remove(); }, 450);
+    }
+    setTimeout(function(){
+      if(settled) return;
+      leaveSplash();
+      try{ startPolling(); }catch(e){}
+      if(typeof setSyncState === "function") setSyncState("pending");
+    }, 6000);
+
     sbEnsureToken()
       .then(function(){ return cloudPull(); })
       .then(function(){
+        if(settled) return;
         startPolling();
         setSyncState("ok");
         setTimeout(function(){ imgBackfill(); }, 1200);
-        sp.classList.add("gone");
-        setTimeout(function(){ sp.remove(); }, 450);
+        leaveSplash();
       })
       .catch(function(){
-        /* 会话失效 → 留在登录页 */
+        /* 会话失效 → 留在登录页。
+           注意：必须把启动页关掉，否则登录框会被 splash 盖住，肉眼就是卡在启动页进不去 */
         sbClearSession();
         setTimeout(function(){
+          leaveSplash();
           document.getElementById("login-box").classList.add("on");
+          window.__loginBoxShownAt = performance.now();
         }, 300);
       });
     return;
@@ -10564,7 +10589,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v16" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v17" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
