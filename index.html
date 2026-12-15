@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v388 -->
+<!-- BUILD:v389 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -3732,7 +3732,13 @@ function sbLogin(mail, pass){
     headers: { "apikey": SB_KEY, "Content-Type": "application/json" },
     body: JSON.stringify({ email: mail, password: pass })
   }).then(function(r){
-    return r.json().then(function(j){ return { ok: r.ok, j: j }; });
+    /* 手机网络慢/被拦截时可能返回 HTML 或空响应，直接 r.json() 会抛异常且信息不明 */
+    return r.text().then(function(txt){
+      var j = null;
+      try{ j = JSON.parse(txt); }catch(e){}
+      if(!j) throw new Error("连不上服务器（HTTP " + r.status + "），检查网络后重试");
+      return { ok: r.ok, j: j };
+    });
   }).then(function(res){
     if(!res.ok){
       var m = res.j.msg || res.j.error_description || res.j.error || "登录失败";
@@ -10257,12 +10263,25 @@ function doLogin(){
   }).catch(function(e){
     fail(e && e.message);
   });
+
+  /* 兜底：手机网络卡住时，最多 15 秒必须给用户反馈，不能让按钮永远停在「登录中…」 */
+  setTimeout(function(){
+    if(btn && btn.disabled){
+      btn.disabled = false;
+      btn.textContent = "登 录";
+      if(!err.textContent) err.textContent = "网络太慢，没收到回应，再点一次试试";
+    }
+  }, 15000);
 }
 
 /* 进主界面：淡出启动页 */
 function enterApp(){
   var sp = document.getElementById("splash");
-  if(sp){ sp.classList.add("gone"); setTimeout(function(){ sp.remove(); }, 450); }
+  var lb = document.getElementById("login-box");
+  /* 登录框是 splash 的子元素，删 splash 会连它一起删，所以先进来后把它挪到 body
+     （此时已经登录，它不会再显示，但避免后续代码再访问到 null） */
+  if(lb && sp && sp.contains(lb)) document.body.appendChild(lb);
+  if(sp){ sp.classList.add("gone"); setTimeout(function(){ if(sp.parentNode) sp.remove(); }, 450); }
 }
 el("lg-go").addEventListener("click", doLogin);
 el("lg-pass").addEventListener("keydown", function(e){ if(e.key === "Enter") doLogin(); });
@@ -10589,7 +10608,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v17" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v18" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
