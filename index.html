@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v390 -->
+<!-- BUILD:v391 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -3792,7 +3792,8 @@ function emptyOf(k){
   /* SEED 里没有的键（如 GIFTS）也要给一个正确的空形状，不能返回 null ——
      null 会让 GIFTS['bao'] 报错，进而 renderAll 崩掉、启动页永远退不掉 */
   var EXTRA = {
-    GIFTS: { bao: [], bo: [] }
+    GIFTS: { bao: [], bo: [] },
+    TASKS: {}
   };
   var t = SEED[k] !== undefined ? SEED[k] : EXTRA[k];
   if(t === undefined) return null;
@@ -3813,8 +3814,8 @@ function applyState(st){
   SB.applying = true;
   CLOUD_KEYS.forEach(function(k){
     var v;
-    if(st[k] === undefined){
-      /* 云端没有这个键 = 云端认为它是空的，本地旧值必须跟着清掉，
+    if(st[k] === undefined || st[k] === null){
+      /* 云端没有这个键（或存了 null）= 云端认为它是空的，本地旧值必须跟着清掉，
          否则空云端永远清不干净，还会把旧数据又推回去 */
       v = JSON.parse(JSON.stringify(SEED[k] === undefined ? emptyOf(k) : SEED[k]));
     }else{
@@ -10630,7 +10631,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v19" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v20" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
