@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v391 -->
+<!-- BUILD:v392 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -1434,7 +1434,10 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
   font-family:var(--sans);font-size:11.5px;color:var(--ink);padding:9px 10px;
   border-radius:8px;cursor:pointer;letter-spacing:.02em;}
 .ddrop button:hover{background:var(--cream);}
-.swipe{position:relative;overflow:hidden;border-bottom:1px solid var(--line);}
+.swipe{position:relative;overflow:hidden;border-bottom:1px solid var(--line);
+  /* 横向滑动交给我们自己处理（侧滑露出精选/下架按钮），纵向留给页面滚动。
+     不写这条：手机上横划会被浏览器当成滚动手势抢走，pointermove 变稀疏 → 滑不动 */
+  touch-action:pan-y;}
 .swipe .srev{position:absolute;right:0;top:6px;bottom:6px;width:128px;display:flex;overflow:hidden;}
 .swipe .feat{flex:1;height:100%;border:0;background:var(--cream);color:var(--ink);
   font-family:var(--sans);font-size:10.5px;letter-spacing:.04em;cursor:pointer;padding:0;}
@@ -10631,7 +10634,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v20" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v21" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
