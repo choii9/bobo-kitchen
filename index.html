@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v392 -->
+<!-- BUILD:v393 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -1438,15 +1438,18 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
   /* 横向滑动交给我们自己处理（侧滑露出精选/下架按钮），纵向留给页面滚动。
      不写这条：手机上横划会被浏览器当成滚动手势抢走，pointermove 变稀疏 → 滑不动 */
   touch-action:pan-y;}
-.swipe .srev{position:absolute;right:0;top:6px;bottom:6px;width:128px;display:flex;overflow:hidden;}
+.swipe .srev{position:absolute;right:0;top:6px;bottom:6px;width:192px;display:flex;overflow:hidden;}
 .swipe .feat{flex:1;height:100%;border:0;background:var(--cream);color:var(--ink);
   font-family:var(--sans);font-size:10.5px;letter-spacing:.04em;cursor:pointer;padding:0;}
 .swipe .sold{flex:1;height:100%;border:0;border-left:1px solid rgba(255,255,255,.9);
   background:var(--blush);color:var(--ink);font-family:var(--sans);font-size:10.5px;
   letter-spacing:.04em;cursor:pointer;padding:0;}
+.swipe .del{flex:1;height:100%;border:0;border-left:1px solid rgba(255,255,255,.9);
+  background:#E8A0A8;color:#fff;font-family:var(--sans);font-size:10.5px;
+  letter-spacing:.04em;cursor:pointer;padding:0;}
 .swipe .srow{position:relative;background:var(--white);border-bottom:0;
   transition:transform .22s cubic-bezier(.22,.8,.28,1);will-change:transform;}
-.swipe.open .srow{transform:translateX(-128px);}
+.swipe.open .srow{transform:translateX(-192px);}
 .swipe.osw{border-bottom:0;}
 .swipe.osw .srow{border-bottom:0;}
 .swipe.osw .o-row{border-bottom:1px solid var(--line);}
@@ -3050,7 +3053,7 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
 
   <div class="askmask" id="delask">
     <div class="askbox">
-      <h3>删除这一条？</h3>
+      <h3 id="delask-h">删除这一条？</h3>
       <p id="delask-p"></p>
       <div class="askrow"><button class="p" id="delask-ok">删除</button><button class="s" id="delask-no">算了</button></div>
     </div>
@@ -5726,6 +5729,7 @@ var shopFolded = {};    // 各板块「已购」是否展开
 var shopClearKind = "";  // 待确认清空的板块
 var shJustSorted = false; // 刚拖拽完，忽略紧随的 click
 var shopDelId = "";       // 待确认删除的条目
+var mngDelId = "";        // 待确认删除的菜品（菜单管理页侧滑删除）
 
 function openFridgeAdd(kind){
   var id = "f" + Date.now();
@@ -7417,11 +7421,11 @@ function saveEdit(){
       if(w !== except) w.classList.remove("open");
     });
   }
-  var REV = 128;
+  var REV = 192;
   document.addEventListener("pointerdown", function(e){
     var w = e.target.closest && e.target.closest("#mng-body .swipe, .swipe.osw");
     if(!w) { cur = null; return; }
-    if(e.target.closest("[data-feat],[data-oread],[data-odel],[data-stk]")) return;
+    if(e.target.closest("[data-feat],[data-sold],[data-mdel],[data-oread],[data-odel],[data-stk]")) return;
     cur = w; x0 = e.clientX; y0 = e.clientY;
     base = w.classList.contains("open") ? -REV : 0;
     moved = false; lock = "";
@@ -7474,6 +7478,7 @@ function mngRow(it){
     '<div class="srev">' +
       '<button class="feat" data-feat="' + it.id + '">' + (it.feat ? "取消精选" : "精选") + '</button>' +
       '<button class="sold" data-sold="' + it.id + '">' + (it.sold ? "上架" : "下架") + '</button>' +
+      '<button class="del" data-mdel="' + it.id + '">删除</button>' +
     '</div>' +
     '<div class="o-row mrow srow">' +
       (it.cat ? '<span class="mtag ' + (CAT_CLS[it.cat] || "c0") + '">' + it.cat + '</span>' : '') +
@@ -7832,7 +7837,7 @@ function mngRow(it){
   function onDown(e){
     var r = e.target.closest && e.target.closest("#mng-sortlist > .swipe[data-sortable]");
     if(!r) return;
-    if(e.target.closest("[data-feat],[data-sold],[data-mngedit]")) return;
+    if(e.target.closest("[data-feat],[data-sold],[data-mdel],[data-mngedit]")) return;
     row = r; startX = e.clientX; startY = e.clientY; active = false;
     clearTimer();
     timer = setTimeout(function(){ lift(row); }, LOCK_MS);
@@ -9147,6 +9152,18 @@ document.addEventListener("click", function(e){
       toast(sd.sold ? "已下架" : "已重新上架"); }
     return;
   }
+  /* 侧滑「删除」→ 弹确认框 */
+  var mdelBtn = t.closest("[data-mdel]");
+  if(mdelBtn){
+    var dd = dishById(mngCook, mdelBtn.dataset.mdel);
+    if(dd){
+      mngDelId = mdelBtn.dataset.mdel;
+      el("delask-h").textContent = "删除这道菜？";
+      el("delask-p").textContent = "「" + dd.name + "」会从菜单里去掉，删掉就找不回来了";
+      el("delask").classList.add("on");
+    }
+    return;
+  }
   var mngEdit = t.closest("[data-mngedit]");
   if(mngEdit){ openEdit(mngEdit.dataset.mngedit); return; }
   var ecat = t.closest("[data-ecat]");
@@ -9986,10 +10003,22 @@ el("clrask").addEventListener("click", function(e){
 
 function closeDelAsk(){
   shopDelId = "";
+  mngDelId = "";
   var dl = el("delask"); if(dl) dl.classList.remove("on");
+  var h = el("delask-h"); if(h) h.textContent = "删除这一条？";
 }
 el("delask-ok").addEventListener("click", function(){
   var id = shopDelId;
+  if(mngDelId){
+    /* 菜单管理页：删除菜品 */
+    var mid = mngDelId;
+    var arr = MENUS[mngCook] || [];
+    MENUS[mngCook] = arr.filter(function(x){ return x.id !== mid; });
+    renderMng(); renderMenu();
+    closeDelAsk();
+    toast("已删除");
+    return;
+  }
   if(id && id.indexOf("fr:") === 0){
     var fid = id.slice(3);
     FRIDGE = FRIDGE.filter(function(x){ return x.id !== fid; });
@@ -10634,7 +10663,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v21" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v22" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
