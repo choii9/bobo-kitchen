@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v389 -->
+<!-- BUILD:v390 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -41,12 +41,11 @@ body{background:var(--stage);font-family:var(--sans);color:var(--ink);
   #splash{justify-content:flex-start;gap:0;}
   #splash .sp-art{position:relative;inset:auto;width:100%;height:auto;margin-top:16vh;
     object-fit:contain;object-position:50% 50%;}
-  #login-box{margin-top:-8vh;}
 }
 #login-box{position:relative;}
 /* 登录框：2秒后原地淡入，不加位移 */
 #login-box{width:228px;display:flex;flex-direction:column;gap:9px;
-  opacity:0;pointer-events:none;transition:opacity .85s ease;}
+  opacity:0;pointer-events:none;}
 /* 被搬出 splash 后（body 直接子元素）需要一个能自己居中的定位，否则会贴左上角 */
 body > #login-box{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10000;
   background:#FEF1E8;padding:26px 22px;border-radius:18px;
@@ -2469,12 +2468,12 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
 <div id="splash">
   <img class="sp-art" src="assets/splash-cover.jpg?v=2" alt="">
   <div class="sp-veil"></div>
-  <div id="login-box">
-    <input id="lg-mail" type="text" inputmode="email" autocomplete="username" placeholder="邮箱">
-    <input id="lg-pass" type="password" autocomplete="current-password" placeholder="密码">
-    <div class="lg-err" id="lg-err"></div>
-    <button class="lg-btn" id="lg-go">登 录</button>
-  </div>
+</div>
+<div id="login-box">
+  <input id="lg-mail" type="text" inputmode="email" autocomplete="username" placeholder="邮箱">
+  <input id="lg-pass" type="password" autocomplete="current-password" placeholder="密码">
+  <div class="lg-err" id="lg-err"></div>
+  <button class="lg-btn" id="lg-go">登 录</button>
 </div>
 <div class="wrap"><div class="phone">
 
@@ -3470,7 +3469,11 @@ function load(id, seed){
   try{
     var raw = localStorage.getItem(LS_PREFIX + id);
     if(raw === null) return JSON.parse(JSON.stringify(seed));
-    return JSON.parse(raw);
+    var v = JSON.parse(raw);
+    /* 存过 "null"（旧版本 bug 写进去的）→ 当没存过，回落到默认值，
+       否则 null 会让 renderAll 崩掉、启动页退不掉 */
+    if(v === null) return JSON.parse(JSON.stringify(seed));
+    return v;
   }catch(e){ return JSON.parse(JSON.stringify(seed)); }
 }
 
@@ -3786,7 +3789,12 @@ function snapshotState(){
 
 /* 云端缺键时用：给出该键的"空值"形状（避免把 SEED 里的默认值又写回去） */
 function emptyOf(k){
-  var t = SEED[k];
+  /* SEED 里没有的键（如 GIFTS）也要给一个正确的空形状，不能返回 null ——
+     null 会让 GIFTS['bao'] 报错，进而 renderAll 崩掉、启动页永远退不掉 */
+  var EXTRA = {
+    GIFTS: { bao: [], bo: [] }
+  };
+  var t = SEED[k] !== undefined ? SEED[k] : EXTRA[k];
   if(t === undefined) return null;
   if(Array.isArray(t)) return [];
   if(t && typeof t === "object"){
@@ -10170,22 +10178,31 @@ show("home");
   if(!sp) return;
   var LOGGED = localStorage.getItem("bobo:TOKEN");
 
+  /* 把登录框显示出来。
+     登录框现在直接挂在 body 上（不在 splash 里），不会被删 splash 连带删掉。
+     直接写 inline opacity，不依赖 CSS 过渡（页面在后台时过渡不会推进）。 */
+  function showLoginBox(){
+    var lb = document.getElementById("login-box");
+    if(!lb) return;
+    lb.classList.add("on");
+    lb.style.opacity = "1";
+    lb.style.pointerEvents = "auto";
+    window.__loginBoxShownAt = performance.now();
+  }
+
   /* 已登录：先恢复会话，拉一次云端数据，再淡出 */
   if(LOGGED && !LOCAL_ONLY && sbLoadSession()){
     /* 兜底：网络卡住时不能让用户干等，最多 6 秒就放行 */
     var settled = false;
-    function leaveSplash(){
+    function leaveSplash(keepLoginBox){
       if(settled) return; settled = true;
-      /* 登录框是 splash 的子元素，直接删 splash 会把登录框一起带走，
-         必须先搬出来挂到 body 上 */
-      var lb = document.getElementById("login-box");
-      if(lb && sp.contains(lb)) document.body.appendChild(lb);
+      if(keepLoginBox) showLoginBox();
       sp.classList.add("gone");
       setTimeout(function(){ if(sp.parentNode) sp.remove(); }, 450);
     }
     setTimeout(function(){
       if(settled) return;
-      leaveSplash();
+      leaveSplash(false);
       try{ startPolling(); }catch(e){}
       if(typeof setSyncState === "function") setSyncState("pending");
     }, 6000);
@@ -10197,33 +10214,34 @@ show("home");
         startPolling();
         setSyncState("ok");
         setTimeout(function(){ imgBackfill(); }, 1200);
-        leaveSplash();
+        leaveSplash(false);
       })
       .catch(function(){
-        /* 会话失效 → 留在登录页。
-           注意：必须把启动页关掉，否则登录框会被 splash 盖住，肉眼就是卡在启动页进不去 */
-        sbClearSession();
+        /* 会话失效 → 关掉启动页并露出登录框。
+           任何一步失败都要保证用户能看到登录框，否则就是卡在启动页。 */
+        try{ sbClearSession(); }catch(e){}
         setTimeout(function(){
-          leaveSplash();
-          document.getElementById("login-box").classList.add("on");
-          window.__loginBoxShownAt = performance.now();
+          try{ leaveSplash(true); }
+          catch(e){ try{ showLoginBox(); }catch(e2){} }
         }, 300);
       });
     return;
   }
 
-  /* 调试模式 / 已登录但没会话 → 直接进 */
+  /* 有 TOKEN 但没会话 → 当作会话失效，走登录 */
   if(LOGGED){
     setTimeout(function(){
       sp.classList.add("gone");
-      setTimeout(function(){ sp.remove(); }, 450);
-    }, 2000);
+      setTimeout(function(){ if(sp.parentNode) sp.remove(); }, 450);
+      showLoginBox();
+    }, 1200);
     return;
   }
 
-  /* 未登录 → 2 秒后浮出登录框 */
+  /* 未登录 → 4 秒后浮出登录框 */
   setTimeout(function(){
-    document.getElementById("login-box").classList.add("on");
+    var lb = document.getElementById("login-box");
+    if(lb){ lb.classList.add("on"); lb.style.opacity = "1"; lb.style.pointerEvents = "auto"; }
     window.__loginBoxShownAt = performance.now();
   }, 4000);
 })();
@@ -10278,9 +10296,13 @@ function doLogin(){
 function enterApp(){
   var sp = document.getElementById("splash");
   var lb = document.getElementById("login-box");
-  /* 登录框是 splash 的子元素，删 splash 会连它一起删，所以先进来后把它挪到 body
-     （此时已经登录，它不会再显示，但避免后续代码再访问到 null） */
-  if(lb && sp && sp.contains(lb)) document.body.appendChild(lb);
+  /* 登录框现在挂在 body 上，不会被删 splash 连带删掉。
+     这里把它彻底藏起来，免得残留遮住主界面。 */
+  if(lb){
+    lb.classList.remove("on");
+    lb.style.opacity = "0";
+    lb.style.pointerEvents = "none";
+  }
   if(sp){ sp.classList.add("gone"); setTimeout(function(){ if(sp.parentNode) sp.remove(); }, 450); }
 }
 el("lg-go").addEventListener("click", doLogin);
@@ -10608,7 +10630,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v18" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v19" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
