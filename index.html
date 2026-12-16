@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v394 -->
+<!-- BUILD:v396 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -2150,6 +2150,29 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
   display:flex;flex-direction:column;
   transform:translateX(100%);transition:transform .28s cubic-bezier(.22,.9,.28,1);}
 .rpage.on{transform:translateX(0);}
+/* ===== 图片裁切层（固定比例） ===== */
+.cropmask{position:absolute;inset:0;z-index:96;background:#1B1618;display:none;flex-direction:column;
+  touch-action:none;}
+.cropmask.on{display:flex;}
+.crop-top{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;flex:0 0 auto;}
+.crop-btn{border:0;background:none;font-family:var(--sans);font-size:12px;color:#fff;padding:6px 4px;
+  cursor:pointer;letter-spacing:.04em;}
+.crop-btn.crop-ok{color:#F9C6CC;font-weight:600;}
+.crop-title{font-family:var(--serif);font-size:13px;color:#fff;letter-spacing:.06em;}
+.crop-stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;
+  padding:0 18px;}
+.crop-frame{position:relative;overflow:hidden;border-radius:6px;
+  box-shadow:0 0 0 9999px rgba(0,0,0,.55);}
+.crop-img{position:absolute;left:0;top:0;max-width:none;transform-origin:0 0;
+  user-select:none;-webkit-user-drag:none;pointer-events:none;}
+.crop-bottom{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:16px 22px 26px;}
+.crop-zoom{flex:1;-webkit-appearance:none;appearance:none;height:3px;border-radius:2px;
+  background:rgba(255,255,255,.3);outline:none;}
+.crop-zoom::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;
+  background:#F9C6CC;cursor:pointer;}
+.crop-zoom::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:#F9C6CC;cursor:pointer;}
+.crop-zoom-ico{color:rgba(255,255,255,.6);font-size:13px;flex:0 0 auto;}
+
 /* ===== 回忆图片放大查看 ===== */
 .mview{position:absolute;inset:0;z-index:90;background:rgba(20,16,17,.72);
   -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
@@ -3033,6 +3056,25 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
   <div class="mview" id="mview">
     <div class="mview-track" id="mview-track"></div>
     <div class="mview-count" id="mview-count"></div>
+  </div>
+
+  <!-- 图片裁切层（固定比例）：拖动挪位置，滑块缩放 -->
+  <div class="cropmask" id="cropmask">
+    <div class="crop-top">
+      <button class="crop-btn" id="crop-cancel">取消</button>
+      <span class="crop-title" id="crop-title">裁切照片</span>
+      <button class="crop-btn crop-ok" id="crop-ok">确定</button>
+    </div>
+    <div class="crop-stage" id="crop-stage">
+      <div class="crop-frame" id="crop-frame">
+        <img class="crop-img" id="crop-img" alt="">
+      </div>
+    </div>
+    <div class="crop-bottom">
+      <span class="crop-zoom-ico">−</span>
+      <input class="crop-zoom" id="crop-zoom" type="range" min="1" max="4" step="0.01" value="1">
+      <span class="crop-zoom-ico">＋</span>
+    </div>
   </div>
 
   <input type="file" id="pick-file" accept="image/*" style="display:none">
@@ -9874,6 +9916,157 @@ function readImg(file){
   });
 }
 
+/* ===== 图片裁切（固定比例）：拖动挪位置 + 滑块缩放 =====
+   用法：openCropper(dataUrl, aspect, function(resultDataUrl){ ... })
+   aspect = 宽/高，1 = 方形，4/3 = 活动图 */
+var cropState = null;
+var CROP_OUT = 1080;   /* 裁完输出的长边上限 */
+
+function openCropper(dataUrl, aspect, cb){
+  var mask = el("cropmask"), img = el("crop-img"), frame = el("crop-frame");
+  if(!mask || !img || !frame) return cb(dataUrl);
+  var st = {
+    src: dataUrl, aspect: aspect || 1, cb: cb,
+    iw: 0, ih: 0,        /* 图片原始尺寸 */
+    scale: 1, minScale: 1,
+    x: 0, y: 0,          /* 图片左上角在 frame 内的偏移 */
+    fw: 0, fh: 0         /* frame 尺寸 */
+  };
+  cropState = st;
+
+  img.onload = function(){
+    st.iw = img.naturalWidth || img.width;
+    st.ih = img.naturalHeight || img.height;
+    /* 算 frame 尺寸：在 stage 内尽量大，保持 aspect */
+    var stage = el("crop-stage");
+    var sw = stage.clientWidth - 36;         /* 左右各留 18 的内边距已含在 padding，这里再保守一点 */
+    var sh = stage.clientHeight - 20;
+    if(sw < 60) sw = 240;
+    if(sh < 60) sh = 240;
+    var fw, fh;
+    if(sw / sh > st.aspect){ fh = sh; fw = fh * st.aspect; }
+    else { fw = sw; fh = fw / st.aspect; }
+    fw = Math.round(fw); fh = Math.round(fh);
+    st.fw = fw; st.fh = fh;
+    frame.style.width = fw + "px";
+    frame.style.height = fh + "px";
+    /* 初始：图片按「铺满 frame」缩放（cover），居中 */
+    st.minScale = Math.max(fw / st.iw, fh / st.ih);
+    st.scale = st.minScale;
+    st.x = (fw - st.iw * st.scale) / 2;
+    st.y = (fh - st.ih * st.scale) / 2;
+    applyCrop();
+    el("crop-zoom").value = 1;
+    el("crop-zoom").max = 4;
+    mask.classList.add("on");
+  };
+  img.src = "";          /* 先清掉，保证同一张图再裁一次也能触发 onload */
+  img.src = dataUrl;
+}
+
+function applyCrop(){
+  var st = cropState; if(!st) return;
+  var img = el("crop-img");
+  /* 边界：图片不能露出 frame 的空边 */
+  var w = st.iw * st.scale, h = st.ih * st.scale;
+  if(w <= st.fw) st.x = (st.fw - w) / 2;
+  else st.x = Math.min(0, Math.max(st.fw - w, st.x));
+  if(h <= st.fh) st.y = (st.fh - h) / 2;
+  else st.y = Math.min(0, Math.max(st.fh - h, st.y));
+  img.style.width = w + "px";
+  img.style.height = h + "px";
+  img.style.transform = "translate(" + st.x + "px," + st.y + "px)";
+}
+
+function closeCropper(){
+  var mask = el("cropmask");
+  if(mask) mask.classList.remove("on");
+  cropState = null;
+}
+
+/* 取消裁切：也要回调（空串），否则多图流程会卡在 Promise 上 */
+function cancelCrop(){
+  var st = cropState;
+  if(!st){ var m = el("cropmask"); if(m) m.classList.remove("on"); return; }
+  var cb = st.cb;
+  closeCropper();
+  if(cb) cb("");
+}
+
+/* 把裁切结果画到 canvas 输出 dataURL */
+function finishCrop(){
+  var st = cropState; if(!st) return;
+  var img = el("crop-img");
+  var outW, outH;
+  if(st.aspect >= 1){ outW = Math.min(CROP_OUT, Math.round(st.iw)); outH = Math.round(outW / st.aspect); }
+  else { outH = Math.min(CROP_OUT, Math.round(st.ih)); outW = Math.round(outH * st.aspect); }
+  if(outW < 1) outW = 1;
+  if(outH < 1) outH = 1;
+  /* 从原图取样：frame 内可见区域对应的原图像素 */
+  var sx = -st.x / st.scale;
+  var sy = -st.y / st.scale;
+  var sw = st.fw / st.scale;
+  var sh = st.fh / st.scale;
+  var cv = document.createElement("canvas");
+  cv.width = outW; cv.height = outH;
+  var ctx = cv.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, outW, outH);
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+  var out = "";
+  try{ out = cv.toDataURL("image/jpeg", IMG_Q); }catch(e){ out = ""; }
+  var cb = st.cb;
+  closeCropper();
+  cb(out);
+}
+
+/* 裁切层的交互 */
+(function(){
+  var mask = el("cropmask"), stage = el("crop-stage");
+  if(!mask || !stage) return;
+
+  var drag = null;
+  function onDown(e){
+    var st = cropState; if(!st) return;
+    var p = (e.touches && e.touches[0]) || e;
+    drag = { x: p.clientX, y: p.clientY, sx: st.x, sy: st.y };
+    e.preventDefault();
+  }
+  function onMove(e){
+    var st = cropState; if(!st || !drag) return;
+    var p = (e.touches && e.touches[0]) || e;
+    st.x = drag.sx + (p.clientX - drag.x);
+    st.y = drag.sy + (p.clientY - drag.y);
+    applyCrop();
+    e.preventDefault();
+  }
+  function onUp(){ drag = null; }
+  stage.addEventListener("pointerdown", onDown);
+  stage.addEventListener("pointermove", onMove);
+  stage.addEventListener("pointerup", onUp);
+  stage.addEventListener("pointercancel", onUp);
+  /* 老浏览器没有 pointer 事件时的兜底 */
+  stage.addEventListener("touchstart", function(e){ if(!drag) onDown(e); }, {passive:false});
+  stage.addEventListener("touchmove", function(e){ if(drag) onMove(e); }, {passive:false});
+  stage.addEventListener("touchend", onUp);
+
+  el("crop-zoom").addEventListener("input", function(e){
+    var st = cropState; if(!st) return;
+    var z = parseFloat(e.target.value) || 1;
+    /* 以 frame 中心为缩放锚点 */
+    var cx = st.fw / 2, cy = st.fh / 2;
+    var oldScale = st.scale;
+    st.scale = st.minScale * z;
+    var k = st.scale / oldScale;
+    st.x = cx - (cx - st.x) * k;
+    st.y = cy - (cy - st.y) * k;
+    applyCrop();
+  });
+
+  el("crop-cancel").addEventListener("click", function(){ cancelCrop(); });
+  el("crop-ok").addEventListener("click", function(){ finishCrop(); });
+})();
+
 function openPicker(target){
   pickTarget = target;
   var f = el("pick-file");
@@ -9887,26 +10080,30 @@ el("pick-file").addEventListener("change", function(e){
   if(!file || !tg) return;
   readImg(file).then(function(url){
     if(!url){ toast("这张图读不出来"); return; }
-    /* 真图进 IndexedDB，字段里只留短指针，localStorage 才装得下 */
-    var ref = imgRef(url);
-    if(tg === "nd"){ ndPhoto = ref; renderNdPhoto(); return; }
-    if(tg === "w"){ wPhoto = ref; renderWishChips(); return; }
-    if(tg === "edit"){
-      if(editDish){ editDish.img = ref; renderEditPhoto(); renderMng(); renderMenu(); editDirty = true; }
-      return;
-    }
-    if(tg.indexOf("fav:") === 0){
-      var who = tg.slice(4);
-      var d = dishById(FAV[who].cook, FAV[who].id);
-      if(d){ d.img = ref; renderTaste(); toast("已换图"); }
-      return;
-    }
-    if(tg.indexOf("dish:") === 0){
-      var parts = tg.slice(5).split(":");
-      var dd = dishById(parts[0], parts[1]);
-      if(dd){ dd.img = ref; renderAll(); toast("已换图"); }
-      return;
-    }
+    /* 菜品图 / 愿望图 一律固定 1:1 裁切后再入库 */
+    openCropper(url, 1, function(cropped){
+      if(!cropped) return;   /* 用户取消裁切 */
+      /* 真图进 IndexedDB，字段里只留短指针，localStorage 才装得下 */
+      var ref = imgRef(cropped);
+      if(tg === "nd"){ ndPhoto = ref; renderNdPhoto(); return; }
+      if(tg === "w"){ wPhoto = ref; renderWishChips(); return; }
+      if(tg === "edit"){
+        if(editDish){ editDish.img = ref; renderEditPhoto(); renderMng(); renderMenu(); editDirty = true; }
+        return;
+      }
+      if(tg.indexOf("fav:") === 0){
+        var who = tg.slice(4);
+        var d = dishById(FAV[who].cook, FAV[who].id);
+        if(d){ d.img = ref; renderTaste(); toast("已换图"); }
+        return;
+      }
+      if(tg.indexOf("dish:") === 0){
+        var parts = tg.slice(5).split(":");
+        var dd = dishById(parts[0], parts[1]);
+        if(dd){ dd.img = ref; renderAll(); toast("已换图"); }
+        return;
+      }
+    });
   });
 });
 
@@ -9937,9 +10134,18 @@ el("r-file").addEventListener("change", function(e){
 el("p-file").addEventListener("change", function(e){
   var fs = [].slice.call(e.target.files || []).slice(0, 9 - pPics.length);
   e.target.value = "";
+  /* 活动图固定 4:3 裁切，一张一张来 */
   fs.reduce(function(chain, f){
     return chain.then(function(){
-      return readImg(f).then(function(url){ if(url){ pPics.push(imgRef(url)); renderPPics(); } });
+      return readImg(f).then(function(url){
+        if(!url) return;
+        return new Promise(function(res){
+          openCropper(url, 4 / 3, function(cropped){
+            if(cropped){ pPics.push(imgRef(cropped)); renderPPics(); }
+            res();
+          });
+        });
+      });
     });
   }, Promise.resolve());
 });
@@ -10688,7 +10894,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v23" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v25" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
