@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v398 -->
+<!-- BUILD:v401 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -1602,6 +1602,11 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
 .o-body{padding:26px 22px 10px;}
 .o-grp{display:flex;align-items:center;gap:7px;margin:13px 0 1px;}
 .o-grp .t{font-size:10px;color:var(--ink2);letter-spacing:.06em;}
+/* 分类标题后的「编辑」按钮 */
+.grp-edit{flex:0 0 auto;border:1px solid rgba(185,118,123,.4);background:var(--white);
+  border-radius:7px;padding:2px 8px;font-family:var(--sans);font-size:9px;
+  color:#B9767B;letter-spacing:.04em;cursor:pointer;}
+.grp-edit.on{background:#FBE4E8;border-color:#FBE4E8;color:#8E4E56;}
 /* ===== 菜单栏：分类筛选 ===== */
 .mng-fbtn{position:relative;flex:0 0 auto;width:24px;height:24px;border:0;
   background:none;padding:0;cursor:pointer;display:flex;align-items:center;
@@ -3224,7 +3229,7 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
     </div>
   </div>
 
-  <div class="cmask" id="cmask"></div>
+  <div class="cmask" id="cartmask"></div>
   <div class="csheet" id="cartsheet">
     <div class="grip"></div>
     <div class="c-h"><span id="c-title">购物车</span></div>
@@ -4961,11 +4966,11 @@ function renderSheetCart(){
 
 function openCart(){
   renderSheetCart();
-  el("cmask").classList.add("on");
+  el("cartmask").classList.add("on");
   el("cartsheet").classList.add("on");
 }
 function closeCart(){
-  el("cmask").classList.remove("on");
+  el("cartmask").classList.remove("on");
   el("cartsheet").classList.remove("on");
 }
 
@@ -5715,7 +5720,7 @@ function acceptOrder(idx){
 var FRIDGE = load("FRIDGE", SEED.FRIDGE);
 
 var SHOP = load("SHOP", SEED.SHOP);
-var SHOP_KINDS = ["食材", "佐料", "工具", "其他"];
+var SHOP_KINDS = ["食材", "佐料", "工具", "零食", "其他"];
 
 var TASTE = load("TASTE", SEED.TASTE);
 /* 刻度：0-5 */
@@ -5729,13 +5734,15 @@ function renderShop(){
     var list = SHOP.filter(function(x){ return (x.kind || "其他") === kind; });
     var todo = list.filter(function(x){ return !x.done || x.id === shopEditing; });
     var bought = list.filter(function(x){ return x.done && x.id !== shopEditing; });
+    var ed = !!shopEditKind[kind];
 
     html += '<div class="o-grp"><span class="t">' + kind + '</span>'
+          + '<button class="grp-edit' + (ed ? " on" : "") + '" data-shoped="' + kind + '">' + (ed ? "完成" : "编辑") + '</button>'
           + '<button class="sh-plus" data-shopadd="' + kind + '" aria-label="加一条">'
           + '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>';
 
-    html += '<div class="shl" data-shkind="' + kind + '">';
-    html += todo.map(function(x){ return shopRow(x); }).join("");
+    html += '<div class="shl' + (ed ? " kind-ed" : "") + '" data-shkind="' + kind + '">';
+    html += todo.map(function(x){ return shopRow(x, ed); }).join("");
     if(!todo.length && !bought.length) html += '<div class="sh-none">还没有东西</div>';
     html += '</div>';
 
@@ -5748,8 +5755,8 @@ function renderShop(){
             + '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>'
             + '<button class="sh-clr" data-shclear="' + kind + '">清空</button></div>';
       if(open){
-        html += '<div class="shl bought">'
-              + bought.map(function(x){ return shopRow(x); }).join("")
+        html += '<div class="shl bought' + (ed ? " kind-ed" : "") + '">'
+              + bought.map(function(x){ return shopRow(x, ed); }).join("")
               + '</div>';
       }
     }
@@ -5758,8 +5765,9 @@ function renderShop(){
   el("boss-body").scrollTop = 0;
 }
 
-function shopRow(x){
+function shopRow(x, edKind){
   var editing = (x.id === shopEditing);
+  var showCtl = (edKind !== false);   /* 分类非编辑态时隐藏删除按钮 */
   return '<div class="sh-row' + (x.done ? " done" : "") + (editing ? " editing" : "")
        + '" data-shoptoggle="' + x.id + '" data-shkind="' + (x.kind || "其他")
        + '" data-sortable="1" data-shdone="' + (x.done ? "1" : "0") + '">' +
@@ -5773,15 +5781,18 @@ function shopRow(x){
            : '<span class="sh-n">' + x.name + '</span>') +
          '</span>' +
          (editing ? '' :
+           (!showCtl ? '' :
            (x.done ? '<button class="sh-mv" data-shmv="' + x.id + '" aria-label="放进冰箱" title="放进冰箱">'
                      + '<svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2.4"/>'
                      + '<path d="M6 10h12"/><path d="M9.6 6.2v1.6M9.6 13v2.4"/></svg></button>'
                    : '<button class="sh-del" data-shdel="' + x.id + '" aria-label="删除">'
-                     + '<svg viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.6h5V7M7 7l.9 12.4h8.2L17 7M10.4 10.8v6.2M13.6 10.8v6.2"/></svg></button>')) +
+                     + '<svg viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.6h5V7M7 7l.9 12.4h8.2L17 7M10.4 10.8v6.2M13.6 10.8v6.2"/></svg></button>'))) +
        '</div>';
 }
 
 var shopEditing = "";   // 正在内联编辑的条目 id
+var shopEditKind = {};   // 各分类是否处于「编辑态」（显示 +/-/删除）
+var fridgeEditKind = {}; // 库存各分类是否处于「编辑态」
 var fridgeEditing = ""; // 冰箱正在内联编辑的条目 id
 var shopFolded = {};    // 各板块「已购」是否展开
 var shopClearKind = "";  // 待确认清空的板块
@@ -5794,8 +5805,15 @@ function openFridgeAdd(kind){
   FRIDGE.push({id:id, name:"", qty:1, kind:kind});
   fridgeEditing = id;
   renderBoss();
-  var inp = document.getElementById("frin-" + id);
-  if(inp) inp.focus();
+  /* 点「+」的默认行为会把焦点抢回 body，同步 focus 会被覆盖 → 延迟聚焦，
+     否则输入框没焦点，用户点空白时 blur 不触发，第一次就保存不上 */
+  setTimeout(function(){
+    var inp = document.getElementById("frin-" + id);
+    if(inp){
+      inp.focus();
+      inp.addEventListener("blur", function(){ commitFridgeName(id); }, {once:true});
+    }
+  }, 50);
 }
 function commitFridgeName(id){
   var inp = document.getElementById("frin-" + id);
@@ -5816,8 +5834,16 @@ function openShopAdd(kind){
   SHOP.push({id:id, name:"", kind:kind, done:false});
   shopEditing = id;
   renderBoss();
-  var inp = document.getElementById("shin-" + id);
-  if(inp) inp.focus();
+  /* 同冰箱：延迟聚焦，避免点「+」的默认行为把焦点抢走 */
+  setTimeout(function(){
+    var inp = document.getElementById("shin-" + id);
+    if(inp){
+      inp.focus();
+      /* 直接绑 blur：document 上的 focusout 在某些环境下收不到（页面无焦点时），
+         绑在元素上最稳，保证点空白一定能保存 */
+      inp.addEventListener("blur", function(){ commitShopName(id); }, {once:true});
+    }
+  }, 50);
 }
 /* 提交内联编辑：空名则删掉这条 */
 function commitShopName(id){
@@ -5840,11 +5866,13 @@ function renderFridge(){
   var html = "";
   SHOP_KINDS.forEach(function(kind){
     var list = FRIDGE.filter(function(f){ return (f.kind || "其他") === kind; });
+    var ed = !!fridgeEditKind[kind];
     html += '<div class="o-grp"><span class="t">' + kind + '</span>'
+          + '<button class="grp-edit' + (ed ? " on" : "") + '" data-fridedit="' + kind + '">' + (ed ? "完成" : "编辑") + '</button>'
           + '<button class="sh-plus" data-fridadd="' + kind + '" aria-label="放一样进去">'
           + '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>';
-    html += '<div class="shl" data-frkind="' + kind + '">';
-    html += list.map(fridgeRow).join("");
+    html += '<div class="shl' + (ed ? " kind-ed" : "") + '" data-frkind="' + kind + '">';
+    html += list.map(function(f){ return fridgeRow(f, ed); }).join("");
     if(!list.length) html += '<div class="sh-none">这里还空着</div>';
     html += '</div>';
   });
@@ -9142,7 +9170,7 @@ document.addEventListener("click", function(e){
 
   /* 购物车浮层 */
   if(t.closest("[data-cart-open]")){ openCart(); return; }
-  if(t.id === "cmask"){ closeCart(); return; }
+  if(t.id === "cartmask"){ closeCart(); return; }
   var cq = t.closest("[data-cq]");
   if(cq){
     var row = cq.closest("[data-line]");
@@ -9436,6 +9464,21 @@ document.addEventListener("click", function(e){
     return;
   }
 
+  var fed = t.closest("[data-fridedit]");
+  if(fed){
+    var fk = fed.dataset.fridedit;
+    fridgeEditKind[fk] = !fridgeEditKind[fk];
+    renderBoss();
+    return;
+  }
+  var sed = t.closest("[data-shoped]");
+  if(sed){
+    var sk = sed.dataset.shoped;
+    shopEditKind[sk] = !shopEditKind[sk];
+    renderBoss();
+    return;
+  }
+
   var sa = t.closest("[data-shopadd]");
   if(sa){
     openShopAdd(sa.dataset.shopadd || "其他");
@@ -9467,10 +9510,14 @@ document.addEventListener("click", function(e){
   var frName = t.closest(".fr-row[data-frid] .sh-n");
   if(frName){
     var frr = frName.closest("[data-frid]");
-    fridgeEditing = frr.getAttribute("data-frid");
+    var frId = frr.getAttribute("data-frid");
+    fridgeEditing = frId;
     renderBoss();
-    var fi0 = document.getElementById("frin-" + fridgeEditing);
-    if(fi0){ fi0.focus(); fi0.select && fi0.select(); }
+    setTimeout(function(){
+      var fi0 = document.getElementById("frin-" + frId);
+      if(fi0){ fi0.focus(); fi0.select && fi0.select(); }
+      if(fi0) fi0.addEventListener("blur", function(){ commitFridgeName(frId); }, {once:true});
+    }, 50);
     return;
   }
   if(t.closest(".fr-row.editing")) return;
@@ -9554,10 +9601,14 @@ document.addEventListener("click", function(e){
   var nameHit = t.closest(".sh-row[data-shoptoggle] .sh-n");
   if(nameHit){
     var nr = nameHit.closest("[data-shoptoggle]");
-    shopEditing = nr.getAttribute("data-shoptoggle");
+    var shId = nr.getAttribute("data-shoptoggle");
+    shopEditing = shId;
     renderBoss();
-    var ni = document.getElementById("shin-" + shopEditing);
-    if(ni){ ni.focus(); ni.select && ni.select(); }
+    setTimeout(function(){
+      var ni = document.getElementById("shin-" + shId);
+      if(ni){ ni.focus(); ni.select && ni.select(); }
+      if(ni) ni.addEventListener("blur", function(){ commitShopName(shId); }, {once:true});
+    }, 50);
     return;
   }
 
@@ -10252,7 +10303,8 @@ document.addEventListener("keydown", function(e){
     if(e.key === "Enter"){ e.preventDefault(); commitFridgeName(e.target.dataset.frin); }
   }
 }, true);
-document.addEventListener("blur", function(e){
+/* blur 事件不冒泡也不捕获，document 上监听收不到 → 必须用 focusout */
+document.addEventListener("focusout", function(e){
   if(e.target && e.target.dataset && e.target.dataset.shin){
     commitShopName(e.target.dataset.shin);
   }
@@ -10320,6 +10372,10 @@ el("dask-no").addEventListener("click", function(){
   el("dmask").classList.remove("on");
   el("dask").classList.remove("on");
 });
+el("dmask").addEventListener("click", function(){
+  el("dmask").classList.remove("on");
+  el("dask").classList.remove("on");
+});
 el("dask-ok").addEventListener("click", function(){
   el("dmask").classList.remove("on");
   el("dask").classList.remove("on");
@@ -10335,11 +10391,15 @@ document.addEventListener("keydown", function(e){
     e.target.blur();
   }
 });
-document.addEventListener("blur", function(e){
+document.addEventListener("focusout", function(e){
   var t = e.target;
   if(!t.classList || !t.classList.contains("p-optinput")) return;
-  var pi = +t.dataset.ndpf, oi = +t.dataset.ndpo;
-  if(ndPrefs[pi] && ndPrefs[pi].o) ndPrefs[pi].o[oi] = t.value.trim();
+  var isE = (t.dataset.epf != null);
+  var list = isE ? editPrefs : ndPrefs;
+  var pi = +(isE ? t.dataset.epf : t.dataset.ndpf);
+  var oi = +(isE ? t.dataset.epo : t.dataset.ndpo);
+  if(list[pi] && list[pi].o) list[pi].o[oi] = t.value.trim();
+  if(isE) editDirty = true;
   var bx = t.closest ? t.closest(".p-optbox") : null;
   if(!bx) return;
   bx.classList.remove("typing");
@@ -10878,9 +10938,10 @@ function whoTag(who){
     return '<span class="who' + (id === me ? "" : " alt") + '">' + avImg(id, "whoi") + '</span>';
   }).join("");
 }
-function fridgeRow(f){
+function fridgeRow(f, edKind){
   var ask = (f.qty === 0 && !f.ignoreZero);
   var ed = (f.id === fridgeEditing);
+  var showCtl = (edKind !== false);   /* 传 false 时=分类非编辑态，只显示数量 */
   var row = '<div class="sh-row fr-row' + (ed ? " editing" : "") + '" data-frid="' + f.id + '" data-frsortable="1">' +
            '<span class="fr-dot"></span>' +
            '<span class="sh-m">' +
@@ -10890,16 +10951,18 @@ function fridgeRow(f){
                : '<span class="sh-n">' + f.name + '</span>') +
            '</span>' +
            (ed ? "" :
-             '<span class="fr-qty">' +
-               '<button class="stk-b" data-frdec="' + f.id + '" aria-label="减少">' +
-                 '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>' +
-               '<span class="fr-n">' + f.qty + '</span>' +
-               '<button class="stk-b" data-frinc="' + f.id + '" aria-label="增加">' +
-                 '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>' +
-             '</span>' +
-             '<button class="sh-del" data-frdel="' + f.id + '" aria-label="删除">' +
-               '<svg viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.6h5V7M7 7l.9 12.4h8.2L17 7M10.4 10.8v6.2M13.6 10.8v6.2"/></svg>' +
-             '</button>') +
+             (showCtl
+               ? '<span class="fr-qty">' +
+                   '<button class="stk-b" data-frdec="' + f.id + '" aria-label="减少">' +
+                     '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>' +
+                   '<span class="fr-n">' + f.qty + '</span>' +
+                   '<button class="stk-b" data-frinc="' + f.id + '" aria-label="增加">' +
+                     '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>' +
+                 '</span>' +
+                 '<button class="sh-del" data-frdel="' + f.id + '" aria-label="删除">' +
+                   '<svg viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.6h5V7M7 7l.9 12.4h8.2L17 7M10.4 10.8v6.2M13.6 10.8v6.2"/></svg>' +
+                 '</button>'
+               : '<span class="fr-n fr-only">' + f.qty + '</span>')) +
          '</div>';
 
   if(ask && !ed){
@@ -10951,7 +11014,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v27" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v30" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
