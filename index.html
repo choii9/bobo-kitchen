@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v396 -->
+<!-- BUILD:v398 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -1300,7 +1300,7 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
 .emask.on{opacity:1;pointer-events:auto;}
 .esheet{position:absolute;left:0;right:0;bottom:0;background:var(--white);
   border-radius:22px 22px 0 0;z-index:30;display:flex;flex-direction:column;
-  height:62%;transform:translateY(105%);
+  height:80%;transform:translateY(105%);
   transition:transform .28s cubic-bezier(.22,.8,.28,1),height .28s cubic-bezier(.22,.8,.28,1);
   box-shadow:0 -14px 34px -18px rgba(74,52,60,.5);}
 .esheet.on{transform:translateY(0);}
@@ -3188,7 +3188,7 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
       <div class="e-head">编辑菜品</div>
       <div class="e-upload" id="e-upload">
         <svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M4 16l4.5-4.5 3.5 3.5 3-3 4.5 4.5"/><circle cx="9" cy="10" r="1.2"/></svg>
-        <span>上传菜品图</span>
+        <span>拍一张 / 从相册选</span>
       </div>
       <div class="fl">菜名</div>
       <input class="fi" id="e-name" placeholder="比如：红烧排骨">
@@ -3206,6 +3206,9 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
           <input class="fi" id="e-left" inputmode="numeric" placeholder="不填=不限量">
         </div>
       </div>
+      <div class="fl">偏好设置</div>
+      <div class="nd-prefs" id="e-prefs"></div>
+      <button class="nd-addpref" id="e-addpref">＋ 增加一项偏好</button>
     </div>
     <div class="e-foot">
       <button class="e-save" id="e-save">保存</button>
@@ -4784,18 +4787,25 @@ function renderNdCats(){
     return '<button class="nd-cat' + (c === ndCatNow ? " on" : "") + '" data-ndcat="' + c + '">' + c + '</button>';
   }).join("");
 }
-function renderNdPrefs(){
-  var box = el("nd-prefs"); if(!box) return;
-  if(!ndPrefs.length){ box.innerHTML = '<div style="font-size:10px;color:var(--gray);padding:2px 0;">先选分类，会自动带出常用偏好</div>'; return; }
+function renderNdPrefs(){ renderPrefsInto("nd-prefs", ndPrefs, "nd"); }
+function renderEditPrefs(){ renderPrefsInto("e-prefs", editPrefs, "e"); }
+
+/* 通用偏好渲染：boxId=容器, list=数据, pre=属性前缀（nd / e） */
+function renderPrefsInto(boxId, list, pre){
+  var box = el(boxId); if(!box) return;
+  if(!list.length){
+    box.innerHTML = '<div style="font-size:10px;color:var(--gray);padding:2px 0;">' + (pre === "nd" ? "先选分类，会自动带出常用偏好" : "还没有偏好，点下面加一项") + '</div>';
+    return;
+  }
   var pen = '<svg viewBox="0 0 24 24"><path d="M4 20h4l10-10-4-4L4 16z"/><path d="M14 6l4 4"/></svg>';
-  box.innerHTML = ndPrefs.map(function(p, pi){
+  box.innerHTML = list.map(function(p, pi){
     var editing = !!p.editing;
     /* 名称行：文字/输入框 + 紧贴其后的笔，最右侧是 × */
     var nmHtml;
     if(editing){
-      nmHtml = '<input class="p-name" data-ndpn="' + pi + '" value="' + (p.n||"").replace(/"/g,"&quot;") + '" placeholder="偏好名称"'
+      nmHtml = '<input class="p-name" data-' + pre + 'pn="' + pi + '" value="' + (p.n||"").replace(/"/g,"&quot;") + '" placeholder="偏好名称"'
              + ' style="width:' + Math.max(64, (p.n||"").length * 13 + 16) + 'px">'
-             + '<button class="p-edit" data-ndpedit="' + pi + '" aria-label="重命名名称">' + pen + '</button>';
+             + '<button class="p-edit" data-' + pre + 'pedit="' + pi + '" aria-label="重命名名称">' + pen + '</button>';
     }else{
       var w = Math.max(20, (p.n||"未命名").length * 13 + 4);
       nmHtml = '<span class="p-nametxt" style="max-width:' + w + 'px">' + (p.n||"未命名") + '</span>';
@@ -4804,21 +4814,21 @@ function renderNdPrefs(){
     /* 选项行：米色长方形，每个里面一支笔；末尾「＋」加选项 */
     var opts = (p.o || []).map(function(o, oi){
       if(editing){
-        return '<span class="p-optbox" data-ndpbox="' + pi + '" data-ndpbxi="' + oi + '">'
+        return '<span class="p-optbox" data-' + pre + 'pbox="' + pi + '" data-' + pre + 'pbxi="' + oi + '">'
           + '<span class="p-opttext">' + (o||"") + '</span>'
           + '<i class="p-boxpen">' + pen + '</i></span>';
       }
       return '<span class="p-optro">' + (o||"") + '</span>';
     }).join("");
     var tail = editing
-      ? '<button class="p-addopt" data-ndpadd="' + pi + '">＋</button>'
-      : '<button class="p-pen2" data-ndpedit="' + pi + '" aria-label="编辑偏好">' + pen + '</button>';
+      ? '<button class="p-addopt" data-' + pre + 'padd="' + pi + '">＋</button>'
+      : '<button class="p-pen2" data-' + pre + 'pedit="' + pi + '" aria-label="编辑偏好">' + pen + '</button>';
 
-    var doneRow = editing ? '<div class="p-donerow"><button class="p-done" data-ndpdone="' + pi + '">完成</button></div>' : '';
+    var doneRow = editing ? '<div class="p-donerow"><button class="p-done" data-' + pre + 'pdone="' + pi + '">完成</button></div>' : '';
 
     return '<div class="nd-pref' + (editing ? '' : ' ro') + '">'
       + '<div class="p-hd">' + nmHtml
-      + (editing ? '<button class="p-del" data-ndpdel="' + pi + '">×</button>' : '')
+      + (editing ? '<button class="p-del" data-' + pre + 'pdel="' + pi + '">×</button>' : '')
       + '</div>'
       + '<div class="p-opts">' + opts + tail + '</div>'
       + doneRow + '</div>';
@@ -7404,6 +7414,7 @@ function renderCoupon(){
 }
 
 var editDish = null, editCat = "", editDirty = false;
+var editPrefs = [];   /* 编辑页的偏好列表，结构同 ndPrefs */
 
 function renderEditPhoto(){
   var box = el("e-upload");
@@ -7432,6 +7443,11 @@ function openEdit(id){
   el("e-cats").innerHTML = CATS.filter(function(c){ return c.k !== "精品推荐"; }).map(function(c){
     return '<button class="nd-cat' + (c.k === editCat ? " on" : "") + '" data-ecat="' + c.k + '">' + c.k + '</button>';
   }).join("");
+  /* 回填偏好设置（深拷贝，改的是编辑副本） */
+  editPrefs = (it.prefs || []).map(function(p){
+    return { n: p.n || "", o: (p.o || []).slice() };
+  });
+  renderEditPrefs();
   renderEditPhoto();
   el("emask").classList.add("on");
   el("esheet").classList.add("on");
@@ -7461,6 +7477,14 @@ function saveEdit(){
   var lv = el("e-left").value.trim();
   editDish.left = lv ? +lv : 0;
   editDish.cat = editCat || editDish.cat;
+  /* 偏好设置：和新增页一样的清洗规则 */
+  var prefs = editPrefs.filter(function(p){
+    return p.n && p.n.trim() && (p.o || []).filter(function(o){ return o && o.trim(); }).length;
+  }).map(function(p){
+    return {n:p.n.trim(), o:p.o.filter(function(o){ return o && o.trim(); }).map(function(o){ return o.trim(); })};
+  });
+  if(prefs.length) editDish.prefs = prefs;
+  else delete editDish.prefs;
   editDirty = false;
   closeEdit(true);
   renderMng();
@@ -9232,7 +9256,7 @@ document.addEventListener("click", function(e){
   var ecat = t.closest("[data-ecat]");
   if(ecat){
     editCat = ecat.dataset.ecat;
-    document.querySelectorAll(".e-cat").forEach(function(b){ b.classList.toggle("on", b === ecat); });
+    document.querySelectorAll("#e-cats .nd-cat").forEach(function(b){ b.classList.toggle("on", b === ecat); });
     editDirty = true; return;
   }
   if(t.closest(".esheet .grip")){ el("esheet").classList.add("full"); return; }
@@ -9284,67 +9308,86 @@ document.addEventListener("click", function(e){
   var ndc = t.closest("[data-ndcat]");
   if(ndc){ setNdCat(ndc.dataset.ndcat); return; }
 
-  /* ---- 新增菜品：偏好操作 ---- */
-  var pedit = t.closest("[data-ndpedit]");
-  if(pedit){
-    var ei = +pedit.dataset.ndpedit;
-    ndPrefs[ei].editing = true; renderNdPrefs();
-    var nm2 = document.querySelector('[data-ndpn="' + ei + '"]');
-    if(nm2){ nm2.focus(); }
-    return;
+  /* ---- 新增菜品 / 编辑菜品：偏好操作（两套共用） ---- */
+  var prefPre = null, prefList = null, prefBoxId = null, prefRender = null;
+  if(t.closest("[data-ndpedit],[data-ndpdone],[data-ndpdel],[data-ndpadd],[data-ndpx]")
+     || (t.closest(".p-optbox") && t.closest("#nd-prefs"))){
+    prefPre = "nd"; prefList = ndPrefs; prefBoxId = "nd-prefs"; prefRender = renderNdPrefs;
+  }else if(t.closest("[data-epedit],[data-epdone],[data-epdel],[data-epadd],[data-epx]")
+     || (t.closest(".p-optbox") && t.closest("#e-prefs"))){
+    prefPre = "e"; prefList = editPrefs; prefBoxId = "e-prefs"; prefRender = renderEditPrefs;
   }
-  var pdone = t.closest("[data-ndpdone]");
-  if(pdone){
-    var di = +pdone.dataset.ndpdone;
-    var pf = ndPrefs[di];
-    pf.n = (pf.n || "").trim();
-    pf.o = (pf.o || []).filter(function(x){ return x && x.trim(); }).map(function(x){ return x.trim(); });
-    if(!pf.n){ toast("先写个偏好名称"); var in2 = document.querySelector('[data-ndpn="' + di + '"]'); if(in2) in2.focus(); return; }
-    if(!pf.o.length){ toast("至少加一个选项"); return; }
-    pf.editing = false;
-    renderNdPrefs();
-    return;
-  }
-  var pdel = t.closest("[data-ndpdel]");
-  if(pdel){ ndPrefs.splice(+pdel.dataset.ndpdel, 1); renderNdPrefs(); return; }
-  var padd = t.closest("[data-ndpadd]");
-  if(padd){
-    var pi = +padd.dataset.ndpadd;
-    ndPrefs[pi].o.push("");
-    renderNdPrefs();
-    var newInp = document.querySelector('[data-ndpf="' + pi + '"][data-ndpo="' + (ndPrefs[pi].o.length - 1) + '"]');
-    if(newInp) newInp.focus();
-    var inp = document.querySelector('[data-ndpf="' + pi + '"][data-ndpo="' + (ndPrefs[pi].o.length - 1) + '"]');
-    if(inp){ inp.focus(); inp.select(); }
-    return;
-  }
-  var box2 = t.closest(".p-optbox");
-  if(box2){
-    var bx = box2;
-    if(bx.querySelector(".p-optinput")){ bx.querySelector(".p-optinput").focus(); return; }
-    var idx = [...bx.parentNode.querySelectorAll(".p-optbox")].indexOf(bx);
-    var piBox = [...document.querySelectorAll(".nd-pref")].indexOf(bx.closest(".nd-pref"));
-    /* 色块本身不变，只在里面叠一层输入，笔先隐藏 */
-    var inp2 = document.createElement("input");
-    inp2.className = "p-optinput"; inp2.placeholder = "选项";
-    inp2.dataset.ndpf = piBox; inp2.dataset.ndpo = idx;
-    if(ndPrefs[piBox] && ndPrefs[piBox].o[idx]) inp2.value = ndPrefs[piBox].o[idx];
-    bx.classList.add("typing");
-    bx.appendChild(inp2); inp2.focus();
-    inp2.addEventListener("blur", function(){
-      var vv = inp2.value.trim();
-      if(ndPrefs[piBox] && ndPrefs[piBox].o) ndPrefs[piBox].o[idx] = vv;
-      bx.classList.remove("typing"); inp2.remove();
-      var sp2 = bx.querySelector(".p-opttext");
-      if(sp2) sp2.textContent = vv;
-    }, {once:true});
-    return;
-  }
-  var px = t.closest("[data-ndpx]");
-  if(px){
-    var a = +px.dataset.ndpx, b = +px.dataset.ndpxo;
-    if(ndPrefs[a].o.length <= 1){ toast("至少留一个选项"); return; }
-    ndPrefs[a].o.splice(b, 1); renderNdPrefs(); return;
+  if(prefPre){
+    var pre = prefPre, plist = prefList, pboxid = prefBoxId, prender = prefRender;
+    var markDirty = function(){ if(pre === "e") editDirty = true; };
+
+    var pedit = t.closest("[data-" + pre + "pedit]");
+    if(pedit){
+      var ei = +(pre === "nd" ? pedit.dataset.ndpedit : pedit.dataset.epedit);
+      plist[ei].editing = true; prender();
+      var nm2 = document.querySelector("[data-" + pre + "pn=\"" + ei + "\"]");
+      if(nm2){ nm2.focus(); }
+      markDirty();
+      return;
+    }
+    var pdone = t.closest("[data-" + pre + "pdone]");
+    if(pdone){
+      var di = +(pre === "nd" ? pdone.dataset.ndpdone : pdone.dataset.epdone);
+      var pf = plist[di];
+      pf.n = (pf.n || "").trim();
+      pf.o = (pf.o || []).filter(function(x){ return x && x.trim(); }).map(function(x){ return x.trim(); });
+      if(!pf.n){ toast("先写个偏好名称"); var in2 = document.querySelector("[data-" + pre + "pn=\"" + di + "\"]"); if(in2) in2.focus(); return; }
+      if(!pf.o.length){ toast("至少加一个选项"); return; }
+      pf.editing = false;
+      prender();
+      markDirty();
+      return;
+    }
+    var pdel = t.closest("[data-" + pre + "pdel]");
+    if(pdel){
+      plist.splice(+(pre === "nd" ? pdel.dataset.ndpdel : pdel.dataset.epdel), 1);
+      prender(); markDirty(); return;
+    }
+    var padd = t.closest("[data-" + pre + "padd]");
+    if(padd){
+      var pi = +(pre === "nd" ? padd.dataset.ndpadd : padd.dataset.epadd);
+      plist[pi].o.push("");
+      prender();
+      var inp = document.querySelector("[data-" + pre + "pf=\"" + pi + "\"][data-" + pre + "po=\"" + (plist[pi].o.length - 1) + "\"]");
+      if(inp){ inp.focus(); inp.select(); }
+      markDirty();
+      return;
+    }
+    var box2 = t.closest(".p-optbox");
+    if(box2){
+      var bx = box2;
+      if(bx.querySelector(".p-optinput")){ bx.querySelector(".p-optinput").focus(); return; }
+      var idx = [...bx.parentNode.querySelectorAll(".p-optbox")].indexOf(bx);
+      var piBox = [...document.querySelectorAll("#" + pboxid + " .nd-pref")].indexOf(bx.closest(".nd-pref"));
+      /* 色块本身不变，只在里面叠一层输入，笔先隐藏 */
+      var inp2 = document.createElement("input");
+      inp2.className = "p-optinput"; inp2.placeholder = "选项";
+      inp2.dataset[pre + "pf"] = piBox; inp2.dataset[pre + "po"] = idx;
+      if(plist[piBox] && plist[piBox].o[idx]) inp2.value = plist[piBox].o[idx];
+      bx.classList.add("typing");
+      bx.appendChild(inp2); inp2.focus();
+      inp2.addEventListener("blur", function(){
+        var vv = inp2.value.trim();
+        if(plist[piBox] && plist[piBox].o) plist[piBox].o[idx] = vv;
+        bx.classList.remove("typing"); inp2.remove();
+        var sp2 = bx.querySelector(".p-opttext");
+        if(sp2) sp2.textContent = vv;
+        markDirty();
+      }, {once:true});
+      return;
+    }
+    var px = t.closest("[data-" + pre + "px]");
+    if(px){
+      var a = +(pre === "nd" ? px.dataset.ndpx : px.dataset.epx);
+      var b = +(pre === "nd" ? px.dataset.ndpxo : px.dataset.epxo);
+      if(plist[a].o.length <= 1){ toast("至少留一个选项"); return; }
+      plist[a].o.splice(b, 1); prender(); markDirty(); return;
+    }
   }
 
   var spec = t.closest("[data-spec]");
@@ -10317,14 +10360,28 @@ document.addEventListener("input", function(e){
   if(t.dataset && t.dataset.ndpf != null){
     ndPrefs[+t.dataset.ndpf].o[+t.dataset.ndpo] = t.value; return;
   }
+  if(t.dataset && t.dataset.epn != null){ editPrefs[+t.dataset.epn].n = t.value; return; }
+  if(t.dataset && t.dataset.epf != null){
+    editPrefs[+t.dataset.epf].o[+t.dataset.epo] = t.value; return;
+  }
 });
 /* 增加一项偏好（用户自定义，如"辣度""配料"） */
 document.addEventListener("click", function(e){
-  if(!e.target.closest("#nd-addpref")) return;
-  ndPrefs.push({n:"", o:["",""], editing:true});
-  renderNdPrefs();
-  var nm = document.querySelector('#nd-prefs .nd-pref:last-child .p-name');
-  if(nm) nm.focus();
+  if(e.target.closest("#nd-addpref")){
+    ndPrefs.push({n:"", o:["",""], editing:true});
+    renderNdPrefs();
+    var nm = document.querySelector('#nd-prefs .nd-pref:last-child .p-name');
+    if(nm) nm.focus();
+    return;
+  }
+  if(e.target.closest("#e-addpref")){
+    editPrefs.push({n:"", o:["",""], editing:true});
+    renderEditPrefs();
+    var nm2 = document.querySelector('#e-prefs .nd-pref:last-child .p-name');
+    if(nm2) nm2.focus();
+    editDirty = true;
+    return;
+  }
 });
 
 el("nd-save").addEventListener("click", function(){
@@ -10894,7 +10951,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v25" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v27" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
