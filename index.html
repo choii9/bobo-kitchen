@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v393 -->
+<!-- BUILD:v394 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -2830,7 +2830,7 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
         <div class="frow" style="margin-top:2px;">
           <div style="flex:1;">
             <div class="fl">价格</div>
-            <div class="fi-wrap"><input class="fi" id="nd-price" placeholder="18" inputmode="numeric"><span class="fi-unit">啵</span></div>
+            <div class="fi-wrap"><input class="fi" id="nd-price" placeholder="18" inputmode="decimal"><span class="fi-unit">啵</span></div>
           </div>
           <div style="flex:1;">
             <div class="fl">库存数量</div>
@@ -3148,16 +3148,22 @@ body .sort-float{box-sizing:border-box;background:#fff;border-radius:3px;
         <svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M4 16l4.5-4.5 3.5 3.5 3-3 4.5 4.5"/><circle cx="9" cy="10" r="1.2"/></svg>
         <span>上传菜品图</span>
       </div>
-      <div class="fl">菜品名称</div>
-      <input class="fi" id="e-name">
-      <div class="fl">价格（啵）</div>
-      <input class="fi" id="e-price" inputmode="numeric">
-      <div class="fl">分类</div>
-      <div class="e-cats" id="e-cats"></div>
+      <div class="fl">菜名</div>
+      <input class="fi" id="e-name" placeholder="比如：红烧排骨">
       <div class="fl">简介</div>
-      <input class="fi" id="e-sub">
-      <div class="fl">今日份数（留空不限量）</div>
-      <input class="fi" id="e-left" inputmode="numeric">
+      <input class="fi" id="e-sub" placeholder="怎么做的、什么口感">
+      <div class="fl">分类</div>
+      <div class="nd-cats e-cats" id="e-cats"></div>
+      <div class="frow" style="margin-top:2px;">
+        <div style="flex:1;">
+          <div class="fl">价格</div>
+          <div class="fi-wrap"><input class="fi" id="e-price" inputmode="decimal" placeholder="18"><span class="fi-unit">啵</span></div>
+        </div>
+        <div style="flex:1;">
+          <div class="fl">库存数量</div>
+          <input class="fi" id="e-left" inputmode="numeric" placeholder="不填=不限量">
+        </div>
+      </div>
     </div>
     <div class="e-foot">
       <button class="e-save" id="e-save">保存</button>
@@ -7382,7 +7388,7 @@ function openEdit(id){
   el("e-sub").value = it.sub || "";
   el("e-left").value = it.left || "";
   el("e-cats").innerHTML = CATS.filter(function(c){ return c.k !== "精品推荐"; }).map(function(c){
-    return '<button class="e-cat' + (c.k === editCat ? " on" : "") + '" data-ecat="' + c.k + '">' + c.k + '</button>';
+    return '<button class="nd-cat' + (c.k === editCat ? " on" : "") + '" data-ecat="' + c.k + '">' + c.k + '</button>';
   }).join("");
   renderEditPhoto();
   el("emask").classList.add("on");
@@ -7399,8 +7405,16 @@ function closeEdit(force){
 }
 function saveEdit(){
   if(!editDish) return;
+  /* 手机上键盘开着时点保存，第一次点击常被「收键盘」吃掉 → 用户要点两次。
+     这里主动 blur 收键盘并先把值读出来，保证一次点击就保存成功。 */
+  try{
+    if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  }catch(e){}
   editDish.name = el("e-name").value.trim() || editDish.name;
-  editDish.price = +el("e-price").value || editDish.price;
+  /* 价格允许小数，保留 9.9 这种；空或非法则保持原价 */
+  var pRaw = (el("e-price").value || "").trim();
+  var pNum = parseFloat(pRaw);
+  editDish.price = (isFinite(pNum) && pNum > 0) ? Math.round(pNum * 100) / 100 : editDish.price;
   editDish.sub = el("e-sub").value.trim();
   var lv = el("e-left").value.trim();
   editDish.left = lv ? +lv : 0;
@@ -8269,6 +8283,13 @@ function renderMine(){
   var n = el(id);
   if(n) n.addEventListener("input", function(){ if(el("esheet").classList.contains("on")) editDirty = true; });
 });
+
+/* 编辑弹层的「保存」：pointerdown 时阻止默认，避免手机上第一次点只是收键盘 */
+(function(){
+  var b = el("e-save");
+  if(!b) return;
+  b.addEventListener("pointerdown", function(e){ e.preventDefault(); }, {passive:false});
+})();
 
 
 
@@ -10101,13 +10122,17 @@ document.addEventListener("click", function(e){
 });
 
 el("nd-save").addEventListener("click", function(){
+  /* 手机上键盘开着时点按钮，第一次点击常被「收键盘」吃掉 → 主动 blur */
+  try{ if(document.activeElement && document.activeElement.blur) document.activeElement.blur(); }catch(e){}
   var name = (el("nd-name").value || "").trim();
   if(!name){ toast("先写个菜名"); return; }
   var sub = (el("nd-sub").value || "").trim() || "今天新加的";
   var cat = (el("nd-cat").value || "").trim();
   if(!cat){ toast("先选一个分类"); return; }
   var priceRaw = (el("nd-price").value || "").trim();
-  var price = priceRaw ? (parseInt(priceRaw, 10) || 15) : 15;
+  /* 价格允许小数（9.9 啵这种），不能用 parseInt 会截掉小数 */
+  var priceNum = parseFloat(priceRaw);
+  var price = isFinite(priceNum) && priceNum > 0 ? Math.round(priceNum * 100) / 100 : 15;
   var leftRaw = (el("nd-left").value || "").trim();
   var item = {cat:cat, en:(CAT_EN[cat] || "OTHER"), no:String(MENUS[me].length + 1).padStart(2, "0"),
               id:"n" + Date.now(), name:name, sub:sub, price:price};
@@ -10663,7 +10688,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v22" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v23" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
