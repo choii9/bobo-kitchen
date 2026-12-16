@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>啵啵私厨</title>
-<!-- BUILD:v401 -->
+<!-- BUILD:v403 -->
 <style>
 :root{
   --white:#FFFFFF; --blush:#FCBEC3; --rose:#4A343C; --deep:#4A343C;
@@ -8283,7 +8283,7 @@ function renderTaste(){
 
 /* ===== 版本历史面板 ===== */
 var VERSION_LOG = [
-  {v:"v0", date:"2026-12-08", notes:[
+  {v:"v0", date:"2026-12-16", notes:[
     "首个上线版本",
     "点餐 / 购物车 / 下单结算",
     "订单流转（接单 → 出餐 → 完成，超 24 小时自动完成）",
@@ -11014,7 +11014,7 @@ if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     navigator.serviceWorker.register("sw.js", {scope: "./"}).then(function(reg){
       /* 首次拿到 controller 时，把当前版本记为已知，避免误判 */
       if(reg.active && !localStorage.getItem(SW_SEEN_KEY)){
-        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v30" : "";
+        var v = (reg.active.scriptURL || "").indexOf("sw.js") >= 0 ? "bobo-v32" : "";
         if(v){ try{ localStorage.setItem(SW_SEEN_KEY, v); }catch(e){} }
       }
     }).catch(function(e){ console.warn("SW 注册失败", e); });
@@ -11093,6 +11093,83 @@ function showUpdateSheet(){
   window.addEventListener("offline", showOff);
   window.addEventListener("online", showBack);
   if(navigator.onLine === false) showOff();
+})();
+
+/* ---------- 边缘右滑返回上一层 ----------
+   手指从屏幕最左侧（≤28px）向右划 >64px 且以横向为主 → 退回上一层页面
+   一级 tab 页（底部导航那几个）不触发，因为没有上一层可退
+   弹层/遮罩打开时不触发（让弹层自己处理） */
+(function(){
+  var EDGE = 28, MIN_DX = 64, MAX_DY = 60;
+  var sx = 0, sy = 0, active = false, moved = false, t0 = 0, locked = "";
+  var FIRST = { home:1, menu:1, orders:1, mine:1, memo:1 };
+  var LAYERS = ["ssheet","esheet","psheet","csheet","cartsheet","sheet","veil",
+                "cropmask","mview","rpage","delask","dask","dmask","eask",
+                "login-box","asknav","askcall"];
+
+  function layerOpen(){
+    for(var i = 0; i < LAYERS.length; i++){
+      var el0 = document.getElementById(LAYERS[i]);
+      if(el0 && el0.classList.contains("on")) return true;
+    }
+    return false;
+  }
+  function canBack(){
+    var pg = document.querySelector(".page.on");
+    if(!pg) return false;
+    var id = (pg.id || "").replace(/^pg-/, "");
+    if(FIRST[id]) return false;
+    return true;
+  }
+  function doBack(){
+    var pg = document.querySelector(".page.on");
+    if(!pg) return;
+    var id = (pg.id || "").replace(/^pg-/, "");
+    if(FIRST[id]) return;
+    /* 用页面自己的「返回」按钮走同一条逻辑（它知道 hist 栈）
+       没有返回按钮就退回主页 */
+    var bk = pg.querySelector("[data-back]");
+    if(bk){ bk.click(); return; }
+    var home = document.querySelector('.tab[data-tab="home"]');
+    if(home) home.click();
+  }
+
+  document.addEventListener("pointerdown", function(e){
+    if(e.pointerType === "mouse" && e.button !== 0) return;
+    var ph = document.querySelector(".phone");
+    if(!ph) return;
+    var r = ph.getBoundingClientRect();
+    if(e.clientX - r.left > EDGE) return;       /* 必须从最左侧开始 */
+    if(layerOpen()) return;
+    if(!canBack()) return;
+    active = true; moved = false; locked = "";
+    sx = e.clientX; sy = e.clientY; t0 = Date.now();
+  }, true);
+
+  document.addEventListener("pointermove", function(e){
+    if(!active) return;
+    var dx = e.clientX - sx, dy = e.clientY - sy;
+    if(!locked){
+      if(Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      locked = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+      if(locked === "y"){ active = false; return; }
+    }
+    if(locked !== "x") return;
+    if(dx > 0) moved = true;
+  }, {passive: true, capture: true});
+
+  function end(e){
+    if(!active) return;
+    active = false;
+    if(!moved) return;
+    var dx = e.clientX - sx, dy = e.clientY - sy;
+    var dt = Date.now() - t0;
+    if(dx >= MIN_DX && Math.abs(dy) <= MAX_DY && dt <= 900){
+      doBack();
+    }
+  }
+  document.addEventListener("pointerup", end, true);
+  document.addEventListener("pointercancel", function(){ active = false; }, true);
 })();
 
 </script>
